@@ -12,7 +12,7 @@ Screenshots: [docs/APP.md](../docs/APP.md).
 | History | each sleep: length, AC / battery, dark wakes, wake source; for sleeps taken while the app runs also SLP_S0 over the whole sleep, deepest substate and drain %/h. Sleeps the app missed come from `pmset -g log` (last two weeks); charts and a table |
 | What to try next | every suggestion and the S0ixStandby flags already set |
 | Details | everything `s0ix-status.sh` shows, grouped the same way: sleep measurement, SLP_S0 blockers (at the halt and live), wake, devices, GPU (and WhateverXe's retained-GT flag), display power, PCIe link PM and PMC LTR, `_DSM` / CPU / HPET, sleep trace, the kext's recent log; any new property under "Other"; with a filter |
-| Setup check | kext / app / scripts, Deep Idle, CPU model, blocker map, `_DSM`, LPIT, HPET, power button, Wi-Fi driver, boot-args this boot vs NVRAM |
+| Setup check | kext / app / scripts, open at login, Deep Idle, CPU model, blocker map, `_DSM`, LPIT, HPET, power button, Wi-Fi driver, boot-args this boot vs NVRAM |
 | GPU restart | after a `.gpuRestart` in this boot: a banner and a warning icon, and WhateverXe's hang record saved to `~/Library/Application Support/S0ixStandby/gpu-hang-<time>.txt` before a reboot loses it |
 | Report for GitHub | `s0ix-status.sh` with UUIDs, kernel addresses, user and computer name and serials removed, ready to paste |
 
@@ -33,6 +33,10 @@ images, so macOS draws them white in dark mode. README icon:
 - The suggestions come from `macos/s0ix-suggest.sh --json`, shipped inside
   the app: the script is the single rules engine, so the app and the terminal
   always say the same thing.
+- **Open at login** is turned on at the first launch of 0.10.2 or later, since
+  the GPU restart watch and the History record only work while the app runs.
+  Turn it off in Setup check or in System Settings → General → Login Items;
+  the app keeps that choice.
 - The GitHub "newer release" check is off by default (Setup check has the
   switch); when on, it is one request to api.github.com at each refresh.
 - Dark mode follows macOS: system colors everywhere, plus five status colors

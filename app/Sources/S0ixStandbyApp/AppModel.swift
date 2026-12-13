@@ -53,6 +53,7 @@ final class AppModel: ObservableObject {
     private var lastWake: Date?
 
     init() {
+        LoginItem.setDefaultOnce()
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             // Read now, while the machine is still awake: the start of the

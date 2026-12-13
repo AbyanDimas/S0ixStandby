@@ -456,6 +456,9 @@ struct SuggestionsView: View {
 struct SetupView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(AppModel.checkLatestKey) private var checkLatest = false
+    @State private var openAtLogin = LoginItem.isOn
+    @State private var loginStatus = LoginItem.statusText
+    @State private var loginError: String?
 
     var body: some View {
         let s = model.setup
@@ -473,6 +476,33 @@ struct SetupView: View {
                         .onChange(of: checkLatest) { _ in model.refresh() }
                 }
                 .padding(6)
+            }
+
+            GroupBox("App") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Open at login (the GPU restart watch and History only work while the app runs)",
+                           isOn: $openAtLogin)
+                        .font(.callout)
+                        .onChange(of: openAtLogin) { on in
+                            if on != LoginItem.isOn { loginError = LoginItem.set(on) }
+                            loginStatus = LoginItem.statusText
+                        }
+                    HStack {
+                        InfoRow(label: "Login item", value: loginStatus)
+                        Button("Login Items…") { LoginItem.openSettings() }
+                            .controlSize(.small)
+                    }
+                    if let e = loginError {
+                        Text(e).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(6)
+                .onAppear {
+                    // Follow a change made in System Settings; onChange then
+                    // finds nothing to do.
+                    openAtLogin = LoginItem.isOn
+                    loginStatus = LoginItem.statusText
+                }
             }
 
             GroupBox("Platform") {

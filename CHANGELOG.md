@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.10.1 (unreleased)
+## 0.10.2 (unreleased)
+
+- App: **Open at login** (macOS 13+ login item), turned on at the first launch
+  of this version; the switch is in Setup check, with the login item's state
+  and a button to System Settings → Login Items. The GPU restart watch and the
+  History record only work while the app runs: after a reboot without it, a
+  restart loop right after login (2026-12-13, ~20 restarts) went unsaved.
+
+## 0.10.1 (2026-12-13)
 
 - I219 S0ix exit, driver path (#30): the MAC side (dynamic and mPHY power
   gating off, K1 off undone, clocks) now runs before the PHY writes, as in

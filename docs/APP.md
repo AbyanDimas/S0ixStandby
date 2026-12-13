@@ -68,7 +68,8 @@ Values can be selected and copied.
 
 ![Setup check: versions, platform and boot-args](images/app/setup-check.png)
 
-Versions (kext, app, scripts), the platform checks (Deep Idle, CPU model,
+Versions (kext, app, scripts), **Open at login** (on from the first launch of
+0.10.2; the GPU restart watch only saves a hang while the app runs), the platform checks (Deep Idle, CPU model,
 blocker map, `_DSM`, LPIT, HPET fix, power button, Wi-Fi driver), and the
 boot-args of this boot next to the ones in NVRAM for the next boot.
 
