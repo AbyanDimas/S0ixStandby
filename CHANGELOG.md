@@ -1,6 +1,19 @@
 # Changelog
 
-## 0.10.0 (unreleased)
+## 0.10.1 (unreleased)
+
+- I219 S0ix exit, driver path (#30): the MAC side (dynamic and mPHY power
+  gating off, K1 off undone, clocks) now runs before the PHY writes, as in
+  Linux `e1000e_s0ix_exit_flow`; with the MAC's power gating still on the PHY
+  may not answer (Dynabook G83/HS: "S0ix exit: PHY write failed" at every
+  wake). A failed exit now names the register and shows MDIC, CTRL_EXT, FWSM.
+- `-s0ixpcidump`: new `SATA link PM` property, read-only, for the PCH AHCI
+  controller: CAP / CAP2 (DevSleep supported, aggressive DevSleep), and per
+  port the link power state (Partial, Slumber, DevSleep) at the sleep action,
+  at the halt and awake, with PxCMD ALPE/ASP, PxSCTL and PxDEVSLP (#30). New
+  file `S0ixSata.cpp`. `s0ix-suggest.sh` uses it for the SATA hint.
+
+## 0.10.0 (2026-12-12)
 
 - `-s0ixtpmidle` (experimental, #22): for a firmware TPM (Intel PTT), which
   runs on the CSME. Once at start, the TPM is put in idle (`CTRL_REQ` goIdle)

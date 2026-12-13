@@ -607,6 +607,8 @@ void S0ixStandby::free()
 	for (uint32_t k = 0; k < pciCount; k++) OSSafeReleaseNULL(pci[k].dev);
 	pciCount = 0;
 	OSSafeReleaseNULL(ltrWMap);
+	OSSafeReleaseNULL(sataMap); sataReg = nullptr;
+	OSSafeReleaseNULL(sataDev);
 	OSSafeReleaseNULL(acTimer);
 	OSSafeReleaseNULL(battTimer);
 	OSSafeReleaseNULL(workLoop);
@@ -1889,6 +1891,7 @@ IOReturn S0ixStandby::callPlatformFunction(const OSSymbol *functionName, bool wa
 				gatingValid = true;
 			}
 			ltrCaptureHalt();
+			if (pciDump) sataHalt();
 			return kIOReturnSuccess;
 		}
 		if (functionName->isEqualTo("IOPlatformActiveAction")) {
@@ -2556,6 +2559,7 @@ void S0ixStandby::onSleep()
 	if (lastSleepType == kSleepTypeDeepIdle) ltrIgnoreSleep();
 	if (lastSleepType == kSleepTypeDeepIdle && l12Enabled) l12Apply(); else l12Ran = false;
 	if (pciDump) pciSleep();
+	if (pciDump) sataSleep();
 	lpmSleepValid = false;
 	// The LPM registers sit in the same PMC page as the SLP_S0 counter only
 	// when that counter is PWRM+0x193C (TGL/ADL-P/RPL-P); checked here.
@@ -2655,6 +2659,7 @@ void S0ixStandby::onWake()
 	snap.tscAtQuiesce = tscAtQuiesce; snap.tscAtActive = tscAtActive;
 	snap.gatingValid = gatingValid;
 	for (uint32_t i = 0; i < 8; i++) snap.gatingAtHalt[i] = gatingAtHalt[i];
+	sataSnapSleep = sataAtSleep; sataSnapHalt = sataAtHalt; sataSnapValid = sataAtSleep.valid;
 	snap.pmcHaltValid = pmcHaltValid;
 	snap.pmcActiveValid = pmcActiveValid;
 	if (pmcActiveValid)
@@ -2810,6 +2815,7 @@ void S0ixStandby::publish()
 		publishPci("PCIe link PM (awake)", false);
 	}
 	publishLtr();
+	if (pciDump) publishSata();
 	if (l12Enabled && l12Ran) {
 		char lb[192];
 		snprintf(lb, sizeof(lb), "%u link(s) set to PCI-PM L1.2 for the halt (CLKREQ# enabled on %u by -s0ixclkpm), %u already on, %u skipped (endpoint not in D3hot)",

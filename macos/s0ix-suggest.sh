@@ -254,7 +254,17 @@ for b in $BLK; do
 		arg -s0ixl12 || L+=("Links whose endpoint sits in D3hot reach L1.2 only with -s0ixl12.")
 		L+=("Boot once with -s0ixpcidump to see each link's D-state, ASPM and L1SS.")
 		say "${L[@]}" ;;
-	SATA) say "SATA $ctx: an AHCI link or disk isn't idle. If there is no SATA disk, turn SATA off in the BIOS for a test." ;;
+	SATA)
+		SL=$(prop "SATA link PM")
+		if [ -z "$SL" ]; then
+			say "SATA $ctx: an AHCI link or disk isn't idle. If there is no SATA disk, turn SATA off in the BIOS for a test." \
+			    "With a SATA disk, boot once with -s0ixpcidump: \"SATA link PM\" then shows each port's link state at the halt."
+		elif printf '%s' "$SL" | grep -q 'halt DevSleep'; then
+			say "SATA $ctx although the port was in DevSleep at the halt: compare with the BIOS requirement table (FINDINGS §17)."
+		else
+			say "SATA $ctx: the port wasn't in DevSleep at the halt (see \"SATA link PM\"). Linux enables DevSleep for S0ix" \
+			    "on such platforms; without it SATA blocks SLP_S0 (#30). If there is no SATA disk, turn SATA off in the BIOS."
+		fi ;;
 	LPSS)
 		L=("LPSS $ctx: an I2C/UART/SPI controller is on, usually the I2C touchpad or touchscreen.")
 		D0=$(prop "PCIe link PM at sleep" | sed 's/^(//; s/)$//; s/","/\n/g; s/"//g' | grep -E '^00:(15|19|1e)\.[0-9] [^,]* D0' | awk '{print $1}' | tr '\n' ' ')

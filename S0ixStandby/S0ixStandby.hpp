@@ -319,6 +319,7 @@ private:
 	bool i219Eligible(const LanDev &l) const;
 	const char *i219Entry(LanDev &l);
 	const char *i219Exit(LanDev &l);
+	static void e1kMacExit(volatile uint32_t *m);
 	uint64_t lastResUs {0};   // SLP_S0 residency of the last sleep, for the blocker report
 	void setupLanPM();
 	void lanSleep();
@@ -407,6 +408,21 @@ private:
 	IOMemoryMap *ltrWMap {nullptr};
 	bool ltrPageOk() const;
 	void ltrCaptureHalt();
+	// -s0ixpcidump: read-only AHCI link state (S0ixSata.cpp, #30)
+	struct AhciPort { uint32_t cmd, ssts, sctl, devslp; };
+	struct AhciSnap { bool valid; uint32_t cap, cap2, ghc; AhciPort port[8]; };
+	IOPCIDevice *sataDev {nullptr};
+	IOMemoryMap *sataMap {nullptr};
+	volatile uint32_t *sataReg {nullptr};
+	uint32_t sataPi {0}, sataId {0};
+	uint16_t sataBdf {0};
+	AhciSnap sataAwake {}, sataAtSleep {}, sataAtHalt {}, sataSnapSleep {}, sataSnapHalt {};
+	bool sataSnapValid {false};
+	void setupSata();
+	void sataCapture(AhciSnap &s);
+	void sataSleep();
+	void sataHalt();
+	void publishSata();
 	void publishLtr();
 	void setupLtrIgnore();
 	// -s0ixtpmidle (S0ixTpm.cpp, #22)

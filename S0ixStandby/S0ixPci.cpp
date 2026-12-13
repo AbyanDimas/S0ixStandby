@@ -106,6 +106,7 @@ void S0ixStandby::setupPciDump()
 	it->release();
 	for (uint32_t k = 0; k < pciCount; k++) pciCapture(pci[k]);
 	if (pciDump) publishPci("PCIe link PM (awake)", false);
+	setupSata();
 	if (l12Enabled) l12Setup();
 }
 
@@ -655,6 +656,8 @@ const char *S0ixStandby::i219Exit(LanDev &l)
 	} else {
 		e1kSet(m, kE1kDpgfr, 0, 1u << 2);
 		e1kW(m, kE1kCtrlExt, e1kR(m, kE1kCtrlExt) & 0xFFF7FFFFu);
+		e1kMacExit(m);
+		IODelay(1000);
 		if (l.s0ixPhyOk) {
 			if (e1kSwflag(m, true)) {
 				// The driver's own values from before the entry (0.6.18); Linux
@@ -665,14 +668,22 @@ const char *S0ixStandby::i219Exit(LanDev &l)
 				static const uint16_t *const kReg[4] = { kPhyPmCtrl, kPhyCgf, kPhySmb, kPhyDft };
 				static const int kLinux[4] = { 0, 1, 2, 3 }, kSmbFirst[4] = { 2, 0, 1, 3 };
 				const int *order = lanSmbFirst ? kSmbFirst : kLinux;
+				static const char *const kName[4] = { "PM_CTRL", "CGFREG", "SMB_CTRL", "DFT_CTRL" };
 				bool ok = true;
+				int bad = -1;
 				for (int k = 3; k >= 0 && ok; k--) {
 					const int i = order[k];
 					uint16_t v = l.s0ixPhyOrig[i];
 					ok = i == 2 ? e1kSmbSet(m, v) : e1kPhy(m, kReg[i], true, v);
+					if (!ok) bad = i;
 				}
 				e1kSwflag(m, false);
-				if (!ok) note = "S0ix exit: PHY write failed";
+				if (!ok) {
+					snprintf(l.s0ixExitDiag, sizeof(l.s0ixExitDiag),
+					         "S0ix exit: PHY write failed at %s (MDIC 0x%08x, CTRL_EXT 0x%08x, FWSM 0x%08x)",
+					         kName[bad], e1kR(m, kE1kMdic), e1kR(m, kE1kCtrlExt), e1kR(m, kE1kFwsm));
+					note = l.s0ixExitDiag;
+				}
 			} else {
 				note = "S0ix exit: PHY semaphore busy";
 			}
@@ -680,6 +691,15 @@ const char *S0ixStandby::i219Exit(LanDev &l)
 			e1kSet(m, kE1kCtrlExt, 0, kE1kForceSmbus);
 		}
 	}
+	if (l.s0ixMe) e1kMacExit(m);
+	return note;
+}
+
+// The MAC side of the exit: dynamic and mPHY power gating off, K1 off undone,
+// clocks back. On the driver path Linux does this before it touches the PHY:
+// with the MAC's power gating still on, the PHY may not answer (0.10.1, #30).
+void S0ixStandby::e1kMacExit(volatile uint32_t *m)
+{
 	e1kW(m, kE1kCtrlExt, e1kR(m, kE1kCtrlExt) & 0xFFFFFFF7u);   // dynamic power gating off
 	e1kSet(m, kE1kFextnvm7, 1u << 0, 1u << 31);                  // time sync clock on
 	e1kW(m, kE1kFextnvm7, e1kR(m, kE1kFextnvm7) & 0xFFBFFFFFu);  // MAC DPG off
@@ -688,7 +708,6 @@ const char *S0ixStandby::i219Exit(LanDev &l)
 	e1kSet(m, kE1kFextnvm9, 1u << 28, 0);
 	e1kSet(m, kE1kFextnvm12, 0, 1u << 12);
 	e1kW(m, kE1kFextnvm5, e1kR(m, kE1kFextnvm5) & 0xFFFFFF7Fu);
-	return note;
 }
 
 bool S0ixStandby::i219Eligible(const LanDev &l) const
