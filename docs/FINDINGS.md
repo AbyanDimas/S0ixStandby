@@ -790,6 +790,8 @@ package stayed at **PC2 99 %** and SLP_S0 at 0 for days.
   set too but has no effect on the driver path.
 - AirportItlwm with `-s0ixwifipm` was enough for the Raptor Lake CNVi
   (8086:51f1); CNVI stayed listed at the halt without blocking.
+- An 11 h 20 min battery sleep (one maintenance dark wake) used about 73 mAh
+  of raw capacity (3528 → ~3455 mAh, ~1.9 %), roughly 70–90 mW on average.
 - `s0ix-suggest.sh` (0.9.4+) suggests `-s0ixd3` when the package stays below
   PC10 without it.
 

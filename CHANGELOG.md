@@ -13,6 +13,10 @@
   at the halt and awake, with PxCMD ALPE/ASP, PxSCTL and PxDEVSLP (#30). New
   file `S0ixSata.cpp`. `s0ix-suggest.sh` uses it for the SATA hint.
 
+- docs: PLATFORMS row for the Lenovo ThinkBook 14 G6 (RPL-H, #28) with the
+  boot-args, the sequence that reached SLP_S0 99.4 % / S0i3.0 97 % and a link
+  to the owner's EFI; FINDINGS §19 gets the 11 h battery figure (~73 mAh).
+
 ## 0.10.0 (2026-12-12)
 
 - `-s0ixtpmidle` (experimental, #22): for a firmware TPM (Intel PTT), which
