@@ -103,6 +103,9 @@ private:
 	// in D3hot (nothing uses them).
 	enum { kMaxD3 = 16 };
 	bool d3Unbound {false};
+	static constexpr uint32_t kMaxD3Skip = 8;
+	uint32_t d3Skip[kMaxD3Skip] {};   // device ID, or 0x10000 | dev<<3 | fn
+	uint32_t d3SkipCount {0};
 	bool rtsxPM {false};
 	IOLock *d3Lock {nullptr};
 	IOPCIDevice *d3Dev[kMaxD3] {};

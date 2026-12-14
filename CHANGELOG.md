@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.10.4 (unreleased)
+## 0.10.5 (unreleased)
+
+- `s0ixd3skip=LIST` (#9): functions `-s0ixd3` leaves in D0, by device ID or
+  bus-0 slot (`s0ixd3skip=a76d,12.0`). On the ThinkPad L13 Yoga Gen 4,
+  `-s0ixd3` made every sleep end in an `XDCI` dark wake within seconds; this
+  lets the cause be narrowed down one function at a time. Skipped functions
+  appear in `D3 devices`.
+- `-s0ixtpmidle`: when the TPM2 table has no control area, `TPM CRB` names
+  the start method and says there is no CRB to release (PTT off or a discrete
+  TPM) instead of "control area 0x0 not usable".
+
+## 0.10.4 (2026-12-14)
 
 - `-s0ixsataslumber` (#30): a port counts as linked when DET is 3 **or** the
   link reports a power state (IPM Active / Partial / Slumber / DevSleep). The

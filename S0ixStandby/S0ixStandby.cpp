@@ -61,6 +61,8 @@
 //              -s0ixsataslumber  at the Deep Idle sleep action, SATA ports with ALPE set
 //                          get ASP (Slumber) and the idle link goes to Slumber, so
 //                          aggressive DevSleep can follow; ASP restored at wake (#30)
+//              s0ixd3skip=LIST  functions -s0ixd3 leaves in D0: device IDs (a76d) or
+//                          bus-0 slots (0d.3), hex, comma separated (#9)
 //              -s0ixtpmidle  once at start: firmware TPM (Intel PTT) CRB go idle and
 //                          locality relinquished, as Linux tpm_crb (S0ixTpm.cpp, #22)
 //              (default)   AMT Serial-over-LAN (00:16.3) to D3hot for the Deep
@@ -361,6 +363,32 @@ bool S0ixStandby::start(IOService *provider)
 	gDebug = bootArg("-s0ixdbg");
 	pmcDump = bootArg("-s0ixpmcdump");
 	d3Unbound = bootArg("-s0ixd3");
+	// s0ixd3skip=a76d,12.0 : functions -s0ixd3 leaves alone, by device ID
+	// (4 hex digits) or by bus-0 slot (dd.f, hex), comma separated (#9).
+	{
+		char t[96] = {};
+		if (PE_parse_boot_argn("s0ixd3skip", t, sizeof(t) - 1)) {
+			const char *c = t;
+			while (*c && d3SkipCount < kMaxD3Skip) {
+				while (*c == ',' || *c == ' ') c++;
+				if (!*c) break;
+				uint32_t a = 0, b = 0, digits = 0;
+				bool slot = false;
+				while (*c && *c != ',') {
+					char ch = *c++;
+					int v = (ch >= '0' && ch <= '9') ? ch - '0' : (ch >= 'a' && ch <= 'f') ? ch - 'a' + 10 :
+					        (ch >= 'A' && ch <= 'F') ? ch - 'A' + 10 : -1;
+					if (ch == '.') { slot = true; continue; }
+					if (v < 0) { digits = 99; continue; }
+					if (slot) b = b * 16 + (uint32_t)v; else a = a * 16 + (uint32_t)v;
+					digits++;
+				}
+				if (digits == 0 || digits > 4) continue;
+				if (slot) { if (a < 0x20 && b < 8) d3Skip[d3SkipCount++] = 0x10000u | (a << 3) | b; }
+				else d3Skip[d3SkipCount++] = a & 0xFFFF;
+			}
+		}
+	}
 	rtsxPM = bootArg("-s0ixrtsxpm");
 	dsmEnabled = !bootArg("-s0ixnodsm");
 	// GPU reset at Deep Idle wake: on by default (Gen11/Gen12 iGPU only,
@@ -1088,6 +1116,22 @@ void S0ixStandby::scanUnbound()
 		if (ishPM && dev->getBusNumber() == 0 && dev->getDeviceNumber() == 0x12 && dev->getFunctionNumber() == 0 &&
 		    (dev->configRead32(kIOPCIConfigVendorID) & 0xFFFFu) == 0x8086u)
 			continue;                                       // managed via ISHTP D0i3 (-s0ixishpm), never D3hot
+		{
+			const uint16_t did = (uint16_t)(dev->configRead32(kIOPCIConfigVendorID) >> 16);
+			const uint32_t slot = 0x10000u | ((uint32_t)dev->getDeviceNumber() << 3) | dev->getFunctionNumber();
+			bool skip = false;
+			for (uint32_t k = 0; k < d3SkipCount && !skip; k++)
+				skip = d3Skip[k] == did || (dev->getBusNumber() == 0 && d3Skip[k] == slot);
+			if (skip) {
+				if (names) {
+					char sb[64];
+					snprintf(sb, sizeof(sb), "%02x:%02x.%x %04x skipped (s0ixd3skip)",
+					         dev->getBusNumber(), dev->getDeviceNumber(), dev->getFunctionNumber(), did);
+					if (OSString *str = OSString::withCString(sb)) { names->setObject(str); str->release(); }
+				}
+				continue;
+			}
+		}
 		UInt8 pm = 0;
 		if (!dev->findPCICapability(kIOPCIPowerManagementCapability, &pm) || !pm)
 			continue;

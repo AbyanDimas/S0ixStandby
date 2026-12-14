@@ -81,7 +81,8 @@ void S0ixStandby::setupTpm()
 		return;
 	}
 	if (!ctrl || (ctrl & 0xFFF) > 0xFF0) {
-		snprintf(buf, sizeof(buf), "control area 0x%llx not usable", (unsigned long long)ctrl);
+		snprintf(buf, sizeof(buf), "TPM2 table: control area 0x%llx, start method %u (%s): no CRB to release (PTT off, or a discrete TPM)",
+		         (unsigned long long)ctrl, sm, smName(sm));
 		setProperty("TPM CRB", buf);
 		return;
 	}
