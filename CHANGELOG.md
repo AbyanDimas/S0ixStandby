@@ -1,6 +1,18 @@
 # Changelog
 
-## 0.10.3 (unreleased)
+## 0.10.4 (unreleased)
+
+- `-s0ixsataslumber` (#30): a port counts as linked when DET is 3 **or** the
+  link reports a power state (IPM Active / Partial / Slumber / DevSleep). The
+  Tiger Lake AHCI controller (8086:a0d3) reads DET 1 while the link is in
+  Partial (`SSTS 0x231`), so 0.10.3 skipped the only port with the boot drive
+  and reported "no port with a link". `SATA Slumber` now lists every
+  implemented port with its raw `PxSSTS` and `PxCMD` (and ST), skipped or not.
+- docs: `-s0ixtpmidle` confirmed on hardware with PTT enabled (Comet Lake-U,
+  #22): locality released (0x83 -> 0x81), CSME domains gated, SLP_S0 ~89 %
+  of a 218 s battery sleep (FINDINGS §18, BOOT-ARGS).
+
+## 0.10.3 (2026-12-14)
 
 - `-s0ixsataslumber` (experimental, #30): SATA link to Slumber for the Deep
   Idle halt. With ALPE set and ASP clear the HBA's aggressive link PM stops at

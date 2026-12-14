@@ -760,8 +760,10 @@ bit 27; SUSRAM, RTC, PSF word 1 bits 1, 6, 7) and the ME LTR valid
   gated and SLP_S0 reached **341.6 s of a 346 s sleep (98.7 %)** on battery.
 
 `-s0ixtpmidle` (0.10.0, experimental) does the `tpm_crb` release once at
-start, for machines that keep PTT (BitLocker, Windows Hello). Untested on
-hardware at release. On TGL-and-newer blocker maps the CSME is listed as
+start, for machines that keep PTT (BitLocker, Windows Hello). **Confirmed on
+the same machine with PTT enabled** (2026-12-14): `LOC_STATE` 0x83 → 0x81,
+all four CSME domains gated, PC10 99 % and SLP_S0 193.8 s of a 218 s battery
+sleep (~89 %). On TGL-and-newer blocker maps the CSME is listed as
 infrastructure and not shown, so this check matters wherever CSE/CSME stays
 requested, not only on Comet Lake.
 

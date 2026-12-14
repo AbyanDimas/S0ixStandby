@@ -110,7 +110,7 @@ void S0ixStandby::sataSlumberSleep()
 	if (!sataReg || !sataSlumber) return;
 	const uint32_t cap = sataReg[kCap / 4];
 	if (cap == 0xFFFFFFFF || !((cap >> 26) & 1)) return;      // not decoding / no ALPM
-	char buf[300];
+	char buf[700];
 	size_t n = 0;
 	buf[0] = 0;
 	for (uint32_t p = 0; p < 8; p++) {
@@ -118,9 +118,18 @@ void S0ixStandby::sataSlumberSleep()
 		volatile uint32_t *r = sataReg + (kPortBase + p * kPortStride) / 4;
 		volatile uint32_t *cmd = r + kPxCmd / 4, *ssts = r + kPxSsts / 4;
 		const uint32_t c = *cmd, st = *ssts;
-		if ((st & 0xF) != 3) continue;                          // no device / no link
+		const uint32_t det = st & 0xF, ipm = (st >> 8) & 0xF;
+		// Linked: DET 3, or a link power state reported. Some HBAs (Tiger Lake
+		// 8086:a0d3, #30) read DET 1 while the link is in Partial (SSTS 0x231).
+		const bool linked = det == 3 || ipm == 1 || ipm == 2 || ipm == 6 || ipm == 8;
+		if (!linked) {
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: no link, skipped (SSTS 0x%x, PxCMD 0x%08x)",
+			      n ? "; " : "", p, st, c));
+			continue;
+		}
 		if (!((c >> 26) & 1)) {                                 // ALPE off: the driver's choice
-			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: ALPE off, left alone", n ? "; " : "", p));
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: ALPE off, left alone (SSTS 0x%x, PxCMD 0x%08x)",
+			      n ? "; " : "", p, st, c));
 			continue;
 		}
 		const uint32_t keep = c & ~0xF0000000u;                 // never echo ICC
@@ -134,12 +143,12 @@ void S0ixStandby::sataSlumberSleep()
 			*cmd = (keep | (1u << 27)) | (6u << 28);
 			slm = waitIpm(ssts, 6, 10000);
 		}
-		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: ASP %s, %s (SSTS 0x%x -> 0x%x)",
+		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: ASP %s, %s (SSTS 0x%x -> 0x%x, PxCMD 0x%08x, ST %u)",
 		      n ? "; " : "", p, (sataAspSet >> p) & 1 ? "set" : "was set",
-		      slm ? "Slumber" : act ? "Slumber request not taken" : "didn't wake from Partial", st, *ssts));
+		      slm ? "Slumber" : act ? "Slumber request not taken" : "didn't wake from Partial", st, *ssts, c, c & 1));
 	}
-	char out[340];
-	snprintf(out, sizeof(out), "-s0ixsataslumber at the last sleep action: %s", n ? buf : "no port with a link");
+	char out[760];
+	snprintf(out, sizeof(out), "-s0ixsataslumber at the last sleep action: %s", n ? buf : "no implemented port");
 	setProperty("SATA Slumber", out);
 	LOG("SATA %s", out);
 }
