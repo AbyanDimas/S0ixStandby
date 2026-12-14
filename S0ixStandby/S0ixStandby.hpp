@@ -423,6 +423,11 @@ private:
 	void sataSleep();
 	void sataHalt();
 	void publishSata();
+	// -s0ixsataslumber (S0ixSata.cpp, #30)
+	bool sataSlumber {false};
+	uint32_t sataAspSet {0};
+	void sataSlumberSleep();
+	void sataSlumberWake();
 	void publishLtr();
 	void setupLtrIgnore();
 	// -s0ixtpmidle (S0ixTpm.cpp, #22)

@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.10.2 (unreleased)
+## 0.10.3 (unreleased)
+
+- `-s0ixsataslumber` (experimental, #30): SATA link to Slumber for the Deep
+  Idle halt. With ALPE set and ASP clear the HBA's aggressive link PM stops at
+  Partial, and with `CAP2.DESO` DevSleep is entered from Slumber only, so a
+  SATA boot drive kept SATA powered (Dynabook G83/HS: Partial at the halt,
+  DSP 1, ADSE 1, SLP_S0 0). At the sleep action each port with a device gets
+  ASP and its idle link goes Active -> Slumber; ASP is restored at wake. New
+  `SATA Slumber` property. `s0ix-suggest.sh` suggests it when the port stayed
+  in Partial at the halt with DevSleep wired.
+
+## 0.10.2 (2026-12-13)
 
 - App: **Open at login** (macOS 13+ login item), turned on at the first launch
   of this version; the switch is in Setup check, with the login item's state

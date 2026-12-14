@@ -12,6 +12,16 @@
 //   PxSCTL (IPM transitions disallowed), PxDEVSLP (ADSE, DSP, DITO, MDAT)
 // at the sleep action, at the halt (MMIO only) and when awake again, and
 // publishes "SATA link PM". Nothing is written.
+//
+// -s0ixsataslumber (opt-in, 0.10.3, #30): with ALPE set but ASP clear, the
+// HBA's aggressive link PM goes to Partial only, and with CAP2.DESO (DevSleep
+// entry from Slumber only) the port never reaches DevSleep, so SATA stays
+// powered (G83/HS: Partial at the halt, DSP 1, ADSE 1, SLP_S0 0). Linux's
+// min_power policy sets ASP (Slumber) and aggressive DevSleep. At the sleep
+// action, for each port with a device, ALPE set and ASP clear: set ASP, then
+// move the idle link Active -> Slumber (Partial -> Slumber is not a direct
+// transition), so aggressive DevSleep can follow after DITO. At wake: ASP back
+// as it was. The HBA leaves DevSleep / Slumber by itself at the next command.
 
 #include "S0ixStandby.hpp"
 #include <IOKit/IOLib.h>
@@ -45,7 +55,8 @@ const char *ipmName(uint32_t ipm)
 
 void S0ixStandby::setupSata()
 {
-	if (!pciDump) return;
+	if (!pciDump && !sataSlumber) return;
+	if (sataReg) return;
 	OSDictionary *match = serviceMatching("IOPCIDevice");
 	OSIterator *it = match ? getMatchingServices(match) : nullptr;
 	OSSafeReleaseNULL(match);
@@ -68,7 +79,7 @@ void S0ixStandby::setupSata()
 	const uint32_t bar5 = found->configRead32(kIOPCIConfigBaseAddress5);
 	const uint64_t abar = bar5 & ~0xFULL;
 	if (!abar || bar5 == 0xFFFFFFFF) { setProperty("SATA link PM", "AHCI BAR5 not assigned"); return; }
-	if (IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(abar, 0x800, kIODirectionIn)) {
+	if (IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(abar, 0x800, sataSlumber ? kIODirectionInOut : kIODirectionIn)) {
 		sataMap = md->map(kIOMapInhibitCache);
 		md->release();
 	}
@@ -76,7 +87,73 @@ void S0ixStandby::setupSata()
 	sataReg = reinterpret_cast<volatile uint32_t *>(sataMap->getVirtualAddress());
 	sataPi = sataReg[kPi / 4] & 0xFF;   // ports 0-7 fit the 2 KB mapped
 	sataCapture(sataAwake);
-	publishSata();
+	if (pciDump) publishSata();
+	if (sataSlumber)
+		setProperty("SATA Slumber", (sataAwake.cap >> 26) & 1 ? "on (-s0ixsataslumber): not run yet"
+		                                                         : "on (-s0ixsataslumber), but the HBA has no ALPM (CAP.SALP 0)");
+}
+
+namespace {
+bool waitIpm(volatile uint32_t *ssts, uint32_t ipm, uint32_t us)
+{
+	for (uint32_t i = 0; i <= us / 10; i++) {
+		if (((*ssts >> 8) & 0xF) == ipm) return true;
+		IODelay(10);
+	}
+	return false;
+}
+}
+
+void S0ixStandby::sataSlumberSleep()
+{
+	sataAspSet = 0;
+	if (!sataReg || !sataSlumber) return;
+	const uint32_t cap = sataReg[kCap / 4];
+	if (cap == 0xFFFFFFFF || !((cap >> 26) & 1)) return;      // not decoding / no ALPM
+	char buf[300];
+	size_t n = 0;
+	buf[0] = 0;
+	for (uint32_t p = 0; p < 8; p++) {
+		if (!(sataPi & (1u << p))) continue;
+		volatile uint32_t *r = sataReg + (kPortBase + p * kPortStride) / 4;
+		volatile uint32_t *cmd = r + kPxCmd / 4, *ssts = r + kPxSsts / 4;
+		const uint32_t c = *cmd, st = *ssts;
+		if ((st & 0xF) != 3) continue;                          // no device / no link
+		if (!((c >> 26) & 1)) {                                 // ALPE off: the driver's choice
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: ALPE off, left alone", n ? "; " : "", p));
+			continue;
+		}
+		const uint32_t keep = c & ~0xF0000000u;                 // never echo ICC
+		if (!((c >> 27) & 1)) { *cmd = keep | (1u << 27); sataAspSet |= 1u << p; }
+		// Partial -> Active -> Slumber
+		bool act = ((st >> 8) & 0xF) == 1;
+		if (!act) { *cmd = (keep | (1u << 27)) | (1u << 28); act = waitIpm(ssts, 1, 10000); }
+		bool slm = false;
+		if (act) {
+			for (int t = 0; t < 1000 && (*cmd >> 28); t++) IODelay(10);   // ICC back to idle
+			*cmd = (keep | (1u << 27)) | (6u << 28);
+			slm = waitIpm(ssts, 6, 10000);
+		}
+		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: ASP %s, %s (SSTS 0x%x -> 0x%x)",
+		      n ? "; " : "", p, (sataAspSet >> p) & 1 ? "set" : "was set",
+		      slm ? "Slumber" : act ? "Slumber request not taken" : "didn't wake from Partial", st, *ssts));
+	}
+	char out[340];
+	snprintf(out, sizeof(out), "-s0ixsataslumber at the last sleep action: %s", n ? buf : "no port with a link");
+	setProperty("SATA Slumber", out);
+	LOG("SATA %s", out);
+}
+
+void S0ixStandby::sataSlumberWake()
+{
+	if (!sataReg || !sataAspSet) return;
+	for (uint32_t p = 0; p < 8; p++) {
+		if (!((sataAspSet >> p) & 1)) continue;
+		volatile uint32_t *cmd = sataReg + (kPortBase + p * kPortStride + kPxCmd) / 4;
+		const uint32_t c = *cmd;
+		if (c != 0xFFFFFFFF) *cmd = (c & ~0xF0000000u) & ~(1u << 27);   // ASP back off
+	}
+	sataAspSet = 0;
 }
 
 // MMIO reads only: also used at the halt.

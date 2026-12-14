@@ -261,8 +261,11 @@ for b in $BLK; do
 			    "With a SATA disk, boot once with -s0ixpcidump: \"SATA link PM\" then shows each port's link state at the halt."
 		elif printf '%s' "$SL" | grep -q 'halt DevSleep'; then
 			say "SATA $ctx although the port was in DevSleep at the halt: compare with the BIOS requirement table (FINDINGS §17)."
+		elif printf '%s' "$SL" | grep -q 'halt Partial' && printf '%s' "$SL" | grep -q 'DSP 1' && ! arg -s0ixsataslumber; then
+			say "SATA $ctx: the port stayed in Partial at the halt, and DevSleep (wired: DSP 1) is entered from Slumber only." \
+			    "Try -s0ixsataslumber (experimental): Slumber for the sleep, as Linux's min_power policy, so DevSleep can follow (#30)."
 		else
-			say "SATA $ctx: the port wasn't in DevSleep at the halt (see \"SATA link PM\"). Linux enables DevSleep for S0ix" \
+			say "SATA $ctx: the port wasn't in DevSleep at the halt (see \"SATA link PM\" and \"SATA Slumber\"). Linux enables DevSleep for S0ix" \
 			    "on such platforms; without it SATA blocks SLP_S0 (#30). If there is no SATA disk, turn SATA off in the BIOS."
 		fi ;;
 	LPSS)

@@ -58,6 +58,9 @@
 //              -s0ixclkpm  with -s0ixl12: also enable CLKREQ# (LnkCtl Clock PM) on
 //                          endpoints that advertise it, for the halt only (#9)
 //              s0ixishdelay=S   -s0ixishpm bring-up not before S s awake (30)
+//              -s0ixsataslumber  at the Deep Idle sleep action, SATA ports with ALPE set
+//                          get ASP (Slumber) and the idle link goes to Slumber, so
+//                          aggressive DevSleep can follow; ASP restored at wake (#30)
 //              -s0ixtpmidle  once at start: firmware TPM (Intel PTT) CRB go idle and
 //                          locality relinquished, as Linux tpm_crb (S0ixTpm.cpp, #22)
 //              (default)   AMT Serial-over-LAN (00:16.3) to D3hot for the Deep
@@ -380,6 +383,7 @@ bool S0ixStandby::start(IOService *provider)
 	lpssPM = bootArg("-s0ixlpssd3");
 	tpmIdle = bootArg("-s0ixtpmidle");
 	pciDump = bootArg("-s0ixpcidump");
+	sataSlumber = bootArg("-s0ixsataslumber");
 	l12Enabled = bootArg("-s0ixl12");
 	l12ClkPM = l12Enabled && bootArg("-s0ixclkpm");
 	{ uint32_t m = 0; if (PE_parse_boot_argn("s0ixltrignore", &m, sizeof(m))) ltrIgnoreMask = m; }
@@ -2523,6 +2527,7 @@ void S0ixStandby::battTimerFired(OSObject *owner, IOTimerEventSource *sender)
 		if (self->lanPM) self->setupLanPM();
 		if (self->lpssPM) self->setupLpssPM();
 		if (self->pciDump || self->l12Enabled) self->setupPciDump();
+		if (self->sataSlumber && !self->pciDump && !self->l12Enabled) self->setupSata();
 		self->publishLog();
 		sender->setTimeoutMS(60000);
 	}
@@ -2559,6 +2564,7 @@ void S0ixStandby::onSleep()
 	if (lastSleepType == kSleepTypeDeepIdle) ltrIgnoreSleep();
 	if (lastSleepType == kSleepTypeDeepIdle && l12Enabled) l12Apply(); else l12Ran = false;
 	if (pciDump) pciSleep();
+	if (lastSleepType == kSleepTypeDeepIdle) sataSlumberSleep();
 	if (pciDump) sataSleep();
 	lpmSleepValid = false;
 	// The LPM registers sit in the same PMC page as the SLP_S0 counter only
@@ -2634,6 +2640,7 @@ void S0ixStandby::onWake()
 	solWake();
 	lanWake();
 	lpssWake();
+	sataSlumberWake();
 	// Before any driver wakes: Apple's accelerator restarts the engines later.
 	if (gpuMMIO) {
 		dispCapture(dispAtWake, &dispAtSleep);
