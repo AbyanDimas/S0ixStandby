@@ -39,6 +39,7 @@ namespace {
 constexpr uint32_t kCap = 0x00, kGhc = 0x04, kPi = 0x0C, kCap2 = 0x24;
 constexpr uint32_t kPortBase = 0x100, kPortStride = 0x80;
 constexpr uint32_t kPxCmd = 0x18, kPxSsts = 0x28, kPxSctl = 0x2C, kPxDevslp = 0x44;
+constexpr uint32_t kPxIs = 0x10, kPxTfd = 0x20, kPxSerr = 0x30, kPxSact = 0x34, kPxCi = 0x38;
 
 const char *ipmName(uint32_t ipm)
 {
@@ -110,7 +111,7 @@ void S0ixStandby::sataSlumberSleep()
 	if (!sataReg || !sataSlumber) return;
 	const uint32_t cap = sataReg[kCap / 4];
 	if (cap == 0xFFFFFFFF || !((cap >> 26) & 1)) return;      // not decoding / no ALPM
-	char buf[700];
+	static char buf[1100];   // sleep action only: off the kernel stack
 	size_t n = 0;
 	buf[0] = 0;
 	for (uint32_t p = 0; p < 8; p++) {
@@ -134,20 +135,43 @@ void S0ixStandby::sataSlumberSleep()
 		}
 		const uint32_t keep = c & ~0xF0000000u;                 // never echo ICC
 		if (!((c >> 27) & 1)) { *cmd = keep | (1u << 27); sataAspSet |= 1u << p; }
+		const uint32_t asp = keep | (1u << 27);
 		// Partial -> Active -> Slumber
 		bool act = ((st >> 8) & 0xF) == 1;
-		if (!act) { *cmd = (keep | (1u << 27)) | (1u << 28); act = waitIpm(ssts, 1, 10000); }
-		bool slm = false;
+		if (!act) { *cmd = asp | (1u << 28); act = waitIpm(ssts, 1, 10000); }
+		bool slm = false, back = false;
+		uint32_t pre[6] = {}, post[6] = {};                     // PxCMD, PxCI, PxSACT, PxTFD, PxSERR, PxIS
+		auto snapRegs = [&](uint32_t *v) {
+			v[0] = *cmd; v[1] = r[kPxCi / 4]; v[2] = r[kPxSact / 4];
+			v[3] = r[kPxTfd / 4]; v[4] = r[kPxSerr / 4]; v[5] = r[kPxIs / 4];
+		};
 		if (act) {
-			for (int t = 0; t < 1000 && (*cmd >> 28); t++) IODelay(10);   // ICC back to idle
-			*cmd = (keep | (1u << 27)) | (6u << 28);
-			slm = waitIpm(ssts, 6, 10000);
+			for (int t = 0; t < 5000 && (*cmd >> 28); t++) IODelay(10);   // ICC back to idle (50 ms)
+			snapRegs(pre);
+			*cmd = asp | (6u << 28);
+			slm = waitIpm(ssts, 6, 50000);
+			snapRegs(post);
+			if (!slm) {
+				// Don't leave the link Active for the halt: an idle link only
+				// re-enters a low-power state after a command completes (#30).
+				for (int t = 0; t < 5000 && (*cmd >> 28); t++) IODelay(10);
+				*cmd = asp | (2u << 28);
+				back = waitIpm(ssts, 2, 50000);
+			}
 		}
-		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: ASP %s, %s (SSTS 0x%x -> 0x%x, PxCMD 0x%08x, ST %u)",
+		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "%sport %u: ASP %s, %s%s (SSTS 0x%x -> 0x%x, PxCMD 0x%08x, ST %u)",
 		      n ? "; " : "", p, (sataAspSet >> p) & 1 ? "set" : "was set",
-		      slm ? "Slumber" : act ? "Slumber request not taken" : "didn't wake from Partial", st, *ssts, c, c & 1));
+		      slm ? "Slumber" : act ? "Slumber request not taken" : "didn't wake from Partial",
+		      (act && !slm) ? (back ? ", link back to Partial" : ", Partial request not taken either") : "",
+		      st, *ssts, c, c & 1));
+		if (act)
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n,
+			      " [before Slumber: ICC %u CI 0x%x SACT 0x%x TFD 0x%x SERR 0x%x IS 0x%x;"
+			      " after: ICC %u CI 0x%x SACT 0x%x TFD 0x%x SERR 0x%x IS 0x%x]",
+			      pre[0] >> 28, pre[1], pre[2], pre[3], pre[4], pre[5],
+			      post[0] >> 28, post[1], post[2], post[3], post[4], post[5]));
 	}
-	char out[760];
+	static char out[1160];
 	snprintf(out, sizeof(out), "-s0ixsataslumber at the last sleep action: %s", n ? buf : "no implemented port");
 	setProperty("SATA Slumber", out);
 	LOG("SATA %s", out);

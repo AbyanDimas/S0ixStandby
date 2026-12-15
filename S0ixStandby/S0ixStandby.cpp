@@ -1168,9 +1168,13 @@ void S0ixStandby::scanUnbound()
 	// before the next sleep.
 	IOLockLock(d3Lock);
 	for (uint32_t i = 0; i < d3Count; i++) {
+		// D3hot with wake off, as Linux does for a function without a driver:
+		// PME_En (bit 8) cleared and a pending PME_Status (bit 15, RW1C)
+		// cleared. Left enabled, a function's PME raises the PCH's shared PME
+		// GPE (named after XDCI on many boards) right after sleep entry (#9).
 		UInt16 pmcsr = d3Dev[i]->configRead16(d3Cap[i] + 4);
-		if ((pmcsr & 3) == 0)
-			d3Dev[i]->configWrite16(d3Cap[i] + 4, (UInt16)((pmcsr & ~3) | 3));
+		if ((pmcsr & 3) == 0 || (pmcsr & 0x8100))
+			d3Dev[i]->configWrite16(d3Cap[i] + 4, (UInt16)((pmcsr & ~(3 | 0x0100)) | 3 | 0x8000));
 	}
 	IOLockUnlock(d3Lock);
 }

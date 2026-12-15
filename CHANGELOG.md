@@ -1,7 +1,22 @@
 # Changelog
 
-## 0.10.5 (unreleased)
+## 0.10.6 (unreleased)
 
+- `-s0ixsataslumber` (#30): on the G83/HS the link woke from Partial to
+  Active but the Slumber request wasn't taken, and the link then stayed
+  **Active** through the halt (an idle link only re-enters a low-power state
+  after a command completes). Now, if Slumber isn't taken, the link is asked
+  back into Partial. The waits are 50 ms, and `SATA Slumber` records PxCMD
+  (ICC), PxCI, PxSACT, PxTFD, PxSERR and PxIS just before the Slumber request
+  and at the end of the wait.
+
+## 0.10.5 (2026-12-15)
+
+- `-s0ixd3`: functions go to D3hot with wake disabled, as Linux does for a
+  function without a driver: PME_En cleared and a pending PME_Status cleared.
+  Left enabled, a function's PME raises the PCH's shared PME GPE right after
+  sleep entry; on the ThinkPad L13 Yoga Gen 4 every sleep ended in an `XDCI`
+  dark wake within seconds (#9).
 - `s0ixd3skip=LIST` (#9): functions `-s0ixd3` leaves in D0, by device ID or
   bus-0 slot (`s0ixd3skip=a76d,12.0`). On the ThinkPad L13 Yoga Gen 4,
   `-s0ixd3` made every sleep end in an `XDCI` dark wake within seconds; this
