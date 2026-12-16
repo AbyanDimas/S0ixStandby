@@ -51,6 +51,13 @@
 					<integer>1108</integer>
 					<key>Gating bytes</key>
 					<integer>8</integer>
+					<!-- Powered at the halt but not blocking: Comet Lake-U reached SLP_S0
+					     ~99 % with both On (Trace Hub disabled), #22. -->
+					<key>Non-blocking IPs</key>
+					<array>
+						<string>NPK_VNN</string>
+						<string>Fuse</string>
+					</array>
 					<key>IP names</key>
 					<array>
 						<string>PMC</string>
@@ -127,6 +134,13 @@
 					<integer>1108</integer>
 					<key>Gating bytes</key>
 					<integer>8</integer>
+					<!-- Powered at the halt but not blocking: Comet Lake-U reached SLP_S0
+					     ~99 % with both On (Trace Hub disabled), #22. -->
+					<key>Non-blocking IPs</key>
+					<array>
+						<string>NPK_VNN</string>
+						<string>Fuse</string>
+					</array>
 					<key>IP names</key>
 					<array>
 						<string>PMC</string>
@@ -203,6 +217,13 @@
 					<integer>1108</integer>
 					<key>Gating bytes</key>
 					<integer>8</integer>
+					<!-- Powered at the halt but not blocking: Comet Lake-U reached SLP_S0
+					     ~99 % with both On (Trace Hub disabled), #22. -->
+					<key>Non-blocking IPs</key>
+					<array>
+						<string>NPK_VNN</string>
+						<string>Fuse</string>
+					</array>
 					<key>IP names</key>
 					<array>
 						<string>PMC</string>

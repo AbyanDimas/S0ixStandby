@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.10.7 (unreleased)
+## 0.10.8 (unreleased)
+
+- Cannon Point blocker maps (Comet Lake-U, Comet Lake-H/S, Cannon Lake):
+  `NPK_VNN` and `Fuse` are listed as non-blocking, so they no longer appear
+  among the likely SLP_S0 blockers. A Comet Lake-U machine reaches SLP_S0
+  ~99 % with both still On at the halt (Trace Hub disabled), #22.
+
+## 0.10.7 (2026-12-16)
 
 - `SATA link PM` (#30): a fourth snapshot, **at the wake action before
   anything else runs** (before ASP is restored and before storage I/O), with
