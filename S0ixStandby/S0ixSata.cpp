@@ -86,6 +86,7 @@ void S0ixStandby::setupSata()
 	}
 	if (!sataMap) { setProperty("SATA link PM", "AHCI registers not mappable"); return; }
 	sataReg = reinterpret_cast<volatile uint32_t *>(sataMap->getVirtualAddress());
+	{ UInt8 pm = 0; if (found->findPCICapability(kIOPCIPowerManagementCapability, &pm)) sataPmCap = pm; }
 	sataPi = sataReg[kPi / 4] & 0xFF;   // ports 0-7 fit the 2 KB mapped
 	sataCapture(sataAwake);
 	if (pciDump) publishSata();
@@ -220,11 +221,23 @@ void S0ixStandby::sataHalt()
 	if (sataReg) sataCapture(sataAtHalt);
 }
 
+// First thing at the wake action, before ASP is restored and before any
+// storage I/O: did the link reach DevSleep (IPM 8) during the sleep? Also the
+// controller's PCI power state. Read-only (#30).
+void S0ixStandby::sataEarlyWake()
+{
+	sataAtWake.valid = false;
+	sataPmcsrWake = 0xFFFF;
+	if (!sataReg) return;
+	if (sataDev && sataPmCap) sataPmcsrWake = sataDev->configRead16(sataPmCap + 4);
+	sataCapture(sataAtWake);
+}
+
 void S0ixStandby::publishSata()
 {
 	if (!sataReg) return;
 	sataCapture(sataAwake);
-	char buf[900];
+	static char buf[1400];
 	size_t n = 0;
 	const AhciSnap &a = sataAwake;
 	snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "00:%02x.%x %04x:%04x",
@@ -236,14 +249,14 @@ void S0ixStandby::publishSata()
 		      (a.cap2 >> 3) & 1 ? "yes" : "no", (a.cap2 >> 4) & 1 ? "yes" : "no", sataPi));
 	for (uint32_t p = 0; p < 8 && n + 1 < sizeof(buf); p++) {
 		if (!(sataPi & (1u << p))) continue;
-		const AhciSnap *pts[3] = { &sataSnapSleep, &sataSnapHalt, &sataAwake };
-		static const char *const kWhen[3] = { "sleep", "halt", "awake" };
+		const AhciSnap *pts[4] = { &sataSnapSleep, &sataSnapHalt, &sataAtWake, &sataAwake };
+		static const char *const kWhen[4] = { "sleep", "halt", "wake (before I/O)", "awake" };
 		// Skip ports with no device in every capture.
 		bool any = false;
 		for (const AhciSnap *s : pts) if (s->valid && (s->port[p].ssts & 0xF)) any = true;
 		if (!any) continue;
 		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "; port %u:", p));
-		for (int w = 0; w < 3; w++) {
+		for (int w = 0; w < 4; w++) {
 			const AhciSnap *s = pts[w];
 			if (!s->valid || (w < 2 && !sataSnapValid)) continue;
 			const uint32_t ssts = s->port[p].ssts;
@@ -252,10 +265,15 @@ void S0ixStandby::publishSata()
 		}
 		const AhciSnap &s = sataSnapValid && sataSnapSleep.valid ? sataSnapSleep : sataAwake;
 		const uint32_t cmd = s.port[p].cmd, dv = s.port[p].devslp, sctl = s.port[p].sctl;
+		// Effective DevSleep idle timeout: DITO x (DM + 1) (AHCI 1.3.1, 3.3.17).
+		const uint32_t dito = (dv >> 15) & 0x3FF, dm = (dv >> 25) & 0xF;
 		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n,
-		      ", PxCMD ALPE %u ASP %u, PxSCTL IPM-disallowed 0x%x, PxDEVSLP 0x%08x (DSP %u, ADSE %u, DITO %u ms, MDAT %u)",
+		      ", PxCMD ALPE %u ASP %u, PxSCTL IPM-disallowed 0x%x, PxDEVSLP 0x%08x (DSP %u, ADSE %u, DITO %u ms x (DM %u + 1) = %u ms idle, MDAT %u)",
 		      (cmd >> 26) & 1, (cmd >> 27) & 1, (sctl >> 8) & 0xF, dv,
-		      (dv >> 1) & 1, dv & 1, (dv >> 15) & 0x3FF, (dv >> 10) & 0x1F));
+		      (dv >> 1) & 1, dv & 1, dito, dm, dito * (dm + 1), (dv >> 10) & 0x1F));
 	}
+	if (sataPmcsrWake != 0xFFFF)
+		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "; controller at wake D%u (PMCSR 0x%04x)",
+		      sataPmcsrWake & 3, sataPmcsrWake));
 	setProperty("SATA link PM", buf);
 }

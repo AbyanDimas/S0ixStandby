@@ -431,6 +431,10 @@ private:
 	uint32_t sataAspSet {0};
 	void sataSlumberSleep();
 	void sataSlumberWake();
+	AhciSnap sataAtWake {};
+	uint16_t sataPmcsrWake {0xFFFF};
+	uint8_t sataPmCap {0};
+	void sataEarlyWake();
 	void publishLtr();
 	void setupLtrIgnore();
 	// -s0ixtpmidle (S0ixTpm.cpp, #22)

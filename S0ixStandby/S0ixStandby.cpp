@@ -2657,6 +2657,7 @@ void S0ixStandby::onWake()
 {
 	trace(kTraceWakeStart);
 	ecFilterWake();
+	sataEarlyWake();   // read-only, before anything touches the SATA port (#30)
 	// First: give RTC wakes back before anything else runs.
 	if (rtcBlocked) {
 		(void)cmosRead(0x0C);                    // drop an alarm flag raised while blocked

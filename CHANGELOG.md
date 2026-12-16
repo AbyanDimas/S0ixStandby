@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.10.6 (unreleased)
+## 0.10.7 (unreleased)
+
+- `SATA link PM` (#30): a fourth snapshot, **at the wake action before
+  anything else runs** (before ASP is restored and before storage I/O), with
+  the AHCI controller's PCI power state, to show whether the link reached
+  DevSleep during the sleep (the halt snapshot is taken on entry, too early
+  for the DevSleep timeout).
+- `SATA link PM`: the DevSleep idle timeout is shown as DITO × (DM + 1), the
+  effective value (AHCI 1.3.1 §3.3.17); it showed the base DITO only (625 ms
+  where the effective timeout is 10 s on the G83/HS).
+
+## 0.10.6 (2026-12-16)
 
 - `-s0ixsataslumber` (#30): on the G83/HS the link woke from Partial to
   Active but the Slumber request wasn't taken, and the link then stayed
