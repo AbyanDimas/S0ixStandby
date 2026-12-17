@@ -432,7 +432,8 @@ private:
 	void sataSlumberSleep();
 	void sataSlumberWake();
 	AhciSnap sataAtWake {};
-	uint16_t sataPmcsrWake {0xFFFF};
+	uint16_t sataPmcsrWake {0xFFFF}, sataCmdWake {0xFFFF};
+	uint32_t sataCapWake {0xFFFFFFFF};
 	uint8_t sataPmCap {0};
 	void sataEarlyWake();
 	void publishLtr();

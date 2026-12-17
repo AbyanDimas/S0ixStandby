@@ -228,8 +228,16 @@ void S0ixStandby::sataEarlyWake()
 {
 	sataAtWake.valid = false;
 	sataPmcsrWake = 0xFFFF;
+	sataCmdWake = 0xFFFF;
+	sataCapWake = 0xFFFFFFFF;
 	if (!sataReg) return;
-	if (sataDev && sataPmCap) sataPmcsrWake = sataDev->configRead16(sataPmCap + 4);
+	if (sataDev) {
+		sataCmdWake = sataDev->configRead16(kIOPCIConfigCommand);
+		if (sataPmCap) sataPmcsrWake = sataDev->configRead16(sataPmCap + 4);
+	}
+	// Raw CAP even if the sample turns out invalid: all-ones with memory
+	// decoding on means the AHCI registers themselves didn't answer (#30).
+	if (sataCmdWake == 0xFFFF || (sataCmdWake & 2)) sataCapWake = sataReg[kCap / 4];
 	sataCapture(sataAtWake);
 }
 
@@ -272,8 +280,23 @@ void S0ixStandby::publishSata()
 		      (cmd >> 26) & 1, (cmd >> 27) & 1, (sctl >> 8) & 0xF, dv,
 		      (dv >> 1) & 1, dv & 1, dito, dm, dito * (dm + 1), (dv >> 10) & 0x1F));
 	}
-	if (sataPmcsrWake != 0xFFFF)
-		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, "; controller at wake D%u (PMCSR 0x%04x)",
-		      sataPmcsrWake & 3, sataPmcsrWake));
+	if (sataPmcsrWake != 0xFFFF || sataCmdWake != 0xFFFF) {
+		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n,
+		      "; controller at wake (before I/O): D%u (PMCSR 0x%04x), Command 0x%04x (memory decoding %s), CAP 0x%08x",
+		      sataPmcsrWake & 3, sataPmcsrWake, sataCmdWake, (sataCmdWake & 2) ? "on" : "off", sataCapWake));
+		if (!(sataCmdWake & 2))
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, " -> port registers not read: memory decoding off"));
+		else if (sataCapWake == 0xFFFFFFFF)
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, " -> AHCI registers read all-ones with decoding on"));
+		else if (sataAtWake.valid) {
+			const AhciSnap &w = sataAtWake;
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, ", GHC 0x%08x", w.ghc));
+			for (uint32_t p = 0; p < 8; p++)
+				if (sataPi & (1u << p))
+					snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n,
+					      ", port %u SSTS 0x%x CMD 0x%08x DEVSLP 0x%08x",
+					      p, w.port[p].ssts, w.port[p].cmd, w.port[p].devslp));
+		}
+	}
 	setProperty("SATA link PM", buf);
 }

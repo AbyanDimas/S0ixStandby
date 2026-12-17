@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.10.8 (unreleased)
+## 0.10.9 (unreleased)
+
+- `SATA link PM` (#30): the early-wake entry also shows the AHCI controller's
+  PCI Command register (memory decoding on/off) and the raw `CAP` read, and
+  says why the port registers are missing when they are: memory decoding
+  off, or the AHCI registers reading all-ones with decoding on. When the read
+  works, it adds raw `GHC` and each port's `PxSSTS`, `PxCMD`, `PxDEVSLP`. On
+  the G83/HS 0.10.8 showed D0 at early wake but no port snapshot.
+
+## 0.10.8 (2026-12-16)
 
 - Cannon Point blocker maps (Comet Lake-U, Comet Lake-H/S, Cannon Lake):
   `NPK_VNN` and `Fuse` are listed as non-blocking, so they no longer appear
