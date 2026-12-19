@@ -687,6 +687,18 @@ ThinkPad L13 Yoga Gen 4 (same platform) with ForbiddenItlwm, connected: 97.8 %
 S0i2.0. `Last SLP_S0 blockers at halt` still lists CNVI there, so that list
 is not a reliable verdict for the Wi-Fi.
 
+**Confirmed on Raptor Lake-H (2026-12-19, #14):** ThinkPad E16 Gen 3 (CNVi,
+I219-V on the driver path). With GBE, XHCI, HDA and LPSS gated at the halt
+and PC10 91 %, SLP_S0 stayed 0 on **ForbiddenItlwm 0.5.3**: `LPM_STATUS_3[8]`
+= 1, `LPM_STATUS_0[30]` = 0, `LPM_STATUS_1[17]` = 0, the pattern above. Only
+the Wi-Fi kext changed to **ForbiddenItlwm 0.7.0-beta.4** (connected before
+sleep): `LPM_STATUS_3[8]` = 0, `CNVI_REQ_STS_6` gone, `LPM_STATUS_1[30]` = 1;
+SLP_S0 219.4 s of a 239 s halt, and **99.6 % over a 3 h lid-closed battery
+sleep** (PC10 99 %). AirportItlwm 2.4.0 with `-s0ixwifipm` was enough on the
+ThinkBook 14 G6 (RPL-H, 8086:51f1, #28). So on CNVi machines: itlwm and
+ForbiddenItlwm 0.5.x keep the firmware live; AirportItlwm 2.4.0 and
+ForbiddenItlwm 0.7.0-beta.3 or later stop it.
+
 Open: a real `setPowerStateOff()` in itlwm. The fix belongs in the
 Wi-Fi driver. Since 0.6.11 the status output names the Wi-Fi driver
 (`Wi-Fi driver`), with a note when it is itlwm.

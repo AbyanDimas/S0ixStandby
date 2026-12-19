@@ -176,6 +176,7 @@ private:
 	struct Snapshot {
 		uint32_t sleepCount, sleepType;
 		uint64_t counterAtSleep, counterAtWake, timeAtSleep, timeAtWake;
+		uint64_t residencyAddedUs;   // what onWake added to totalResidencyUs
 		uint64_t csAtSleep[kCStateCount], csAtWake[kCStateCount], tscAtSleep, tscAtWake, e2AtSleep;
 		bool haltValid;
 		uint64_t haltAtQuiesce[kHaltCount], haltAtActive[kHaltCount], tscAtQuiesce, tscAtActive;

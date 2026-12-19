@@ -1,6 +1,19 @@
 # Changelog
 
-## 0.10.9 (unreleased)
+## 0.10.10 (unreleased)
+
+- Residency after a hibernation resume (#14): the PMC counter restarts in
+  S4, so across a resume from hibernation `wake - sleep` wrapped to a huge
+  value (~513,000 s on the E16). The residency is now counted only for Deep
+  Idle cycles, and a cycle that resumed from hibernation (`IOHibernateState`
+  2, or sleep types 3-6) reports 0 and isn't added to the total. New
+  `Last cycle resumed from hibernation` property.
+- docs: FINDINGS §16 confirmed on Raptor Lake-H (ThinkPad E16 Gen 3, #14):
+  ForbiddenItlwm 0.5.3 kept the CNVi firmware live (SLP_S0 0), 0.7.0-beta.4
+  stops it, SLP_S0 99.6 % over 3 h; PLATFORMS E16 row updated (I219 driver
+  path works from 0.9.1, ~0.95 W asleep).
+
+## 0.10.9 (2026-12-17)
 
 - `SATA link PM` (#30): the early-wake entry also shows the AHCI controller's
   PCI Command register (memory decoding on/off) and the raw `CAP` read, and

@@ -2739,9 +2739,13 @@ void S0ixStandby::onWake()
 	if (pmcHaltValid)
 		for (uint32_t i = 0; i < 1024; i++) pmcSnap[i] = pmcAtHalt[i];
 	haltValid = gatingValid = pmcHaltValid = pmcActiveValid = false;   // consumed by this cycle
-	if (counter && counterFreq) {
+	// Deep Idle only: the PMC counter restarts in S4, so across a hibernation
+	// resume (sleep types 3-6) wake - sleep wraps to a huge value (#14).
+	snap.residencyAddedUs = 0;
+	if (counter && counterFreq && lastSleepType == kSleepTypeDeepIdle) {
 		uint64_t mask = counterBits == 64 ? ~0ULL : 0xFFFFFFFFULL;
-		totalResidencyUs += ((counterAtWake - counterAtSleep) & mask) * 1000000ULL / counterFreq;
+		snap.residencyAddedUs = ((counterAtWake - counterAtSleep) & mask) * 1000000ULL / counterFreq;
+		totalResidencyUs += snap.residencyAddedUs;
 	}
 	pendingPublish = true;
 	trace(kTraceWakeEnd);
@@ -2784,13 +2788,25 @@ void S0ixStandby::publish()
 	}
 	if (d3Unbound) scanUnbound();
 
+	// A cycle that resumed from hibernation has no meaningful residency: the
+	// PMC counter restarted in S4 (IOHibernateState 2 = waking from hibernation,
+	// or a hibernation sleep type), #14.
+	bool hibResume = snap.sleepType >= 3 && snap.sleepType <= 6;
+	if (IOPMrootDomain *root = getPMRootDomain())
+		if (OSData *hs = OSDynamicCast(OSData, root->getProperty("IOHibernateState")))
+			if (hs->getLength() >= 4 && *static_cast<const uint32_t *>(hs->getBytesNoCopy()) == 2) hibResume = true;
 	uint64_t ticks = 0, residencyUs = 0;
-	if (counter) {
+	if (counter && !hibResume) {
 		uint64_t mask = counterBits == 64 ? ~0ULL : 0xFFFFFFFFULL;
 		ticks = (snap.counterAtWake - snap.counterAtSleep) & mask;   // handles one wrap
 		if (counterFreq)
 			residencyUs = ticks * 1000000ULL / counterFreq;
 	}
+	if (hibResume && snap.residencyAddedUs) {
+		totalResidencyUs -= snap.residencyAddedUs;   // undo onWake's addition
+		snap.residencyAddedUs = 0;
+	}
+	setProperty("Last cycle resumed from hibernation", hibResume);
 
 	// Note: XNU rebases mach_absolute_time over Deep Idle (deep_idle_rebase),
 	// so this is NOT the wall-clock sleep length; it is reported for reference.
