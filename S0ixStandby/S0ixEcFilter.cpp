@@ -91,9 +91,11 @@ uint32_t gIgnore[8];
 char gIgnoreText[96] = "";
 // per sleep / totals
 uint32_t gSleeps, gLoops, gLoopsTotal, gQIgnored, gEmpty, gExit, gSwallowFail;
-uint8_t gVector, gLastQ, gSeq[24], gSeqN, gOrder[32], gOrderN;
+constexpr unsigned kQueryLimit = 32;
+uint8_t gVector, gSeq[kQueryLimit], gSeqN, gOrder[kQueryLimit], gOrderN;
+bool gDrainIncomplete;
 uint32_t gQMap[8];
-char gHist[16][120];
+char gHist[16][256];
 uint32_t gHistN;
 
 inline uint64_t rdmsr64(uint32_t m) { uint32_t lo, hi; asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(m)); return ((uint64_t)hi << 32) | lo; }
@@ -112,9 +114,14 @@ bool irrHas(uint8_t v, bool &others)
 }
 bool irrAny() { for (unsigned i = 0; i < 8; i++) if (lapicRd(0x200 + 0x10 * i)) return true; return false; }
 // ACPI EC status (command port): bit 0 OBF, bit 1 IBF, bit 5 SCI_EVT. Up to ~20 ms.
-bool ecWait(uint8_t mask, uint8_t want)
+constexpr unsigned kWaitPolls = 2000;
+bool ecWait(uint8_t mask, uint8_t want, unsigned &budget)
 {
-	for (int i = 0; i < 2000; i++) { if ((inb(gEcCmd) & mask) == want) return true; IODelay(10); }
+	for (unsigned i = 0; i < kWaitPolls && budget; i++) {
+		if ((inb(gEcCmd) & mask) == want) return true;
+		--budget;
+		IODelay(10);
+	}
 	return false;
 }
 bool swallow(uint8_t v)
@@ -153,8 +160,38 @@ bool parseList(const char *s, uint32_t *out)
 	memcpy(out, m, sizeof(m));
 	return true;
 }
-const char *const kExit[10] = { "-", "PWRBTN/RTC", "other GPE", "not the EC", "EC event that wakes", "other vector",
-                                "SCI still pending", "loop limit", "no IDT copy", "not ready" };
+const char *const kExit[] = { "-", "PWRBTN/RTC", "other GPE", "not the EC", "EC event that wakes", "other vector",
+                                "SCI still pending", "loop limit", "no IDT copy", "not ready", "EC pending" };
+// A failed or incomplete drain must leave the SCI to the normal wake path.
+bool drainEcQueries(bool countIgnored, bool &wake, bool &any)
+{
+	wake = false;
+	any = false;
+	// With interrupts off, keep the original eight transactions' total
+	// delay budget. Reserve both waits before starting another QR_EC.
+	unsigned budget = 8 * 2 * kWaitPolls;
+	for (unsigned i = 0; i < kQueryLimit; i++) {
+		if (!(inb(gEcCmd) & 0x20)) return true;
+		// Do not consume another query without room to replay it.
+		if (gOrderN >= sizeof(gOrder) || budget < 2 * kWaitPolls) return false;
+		if (!ecWait(0x02, 0, budget)) return false;
+		outb(gEcCmd, 0x84);
+		if (!ecWait(0x01, 0x01, budget)) return false;
+		const uint8_t q = inb(gEcData);
+		if (!q) continue;
+		any = true;
+		const uint32_t mask = 1u << (q & 31);
+		if (!(gQMap[q >> 5] & mask)) {
+			gQMap[q >> 5] |= mask;
+			gOrder[gOrderN++] = q;
+		}
+		if (gSeqN < sizeof(gSeq)) gSeq[gSeqN++] = q;
+		if (gIgnore[q >> 5] & mask) {
+			if (countIgnored) gQIgnored++;
+		} else wake = true;
+	}
+	return !(inb(gEcCmd) & 0x20);
+}
 } // namespace
 
 // Thread context (start / the 60 s timer), once the EC GPE is known.
@@ -209,7 +246,10 @@ void S0ixStandby::ecFilterSetup()
 	gEcCmd = ecCmdPort;
 	gEcData = ecDataPort;
 	gReady = (base & 0x800) && mwait && (x2 || gLapic) && gIoapic && gEcDev;
-	if (gReady && !gReplay) gReplay = thread_call_allocate(ecFilterReplay, this);
+	if (gReady && !gReplay) {
+		gReplay = thread_call_allocate(ecFilterReplay, this);
+		if (!gReplay) gReady = false;
+	}
 	snprintf(t, sizeof(t), "%s: EC GPE 0x%x, EC ports 0x%x/0x%x (%s), SCI GSI %u, %s, MWAIT %d, I/O APIC %d, EC device %d; ignore %s (s0ixecignore)",
 	         gReady ? "on (-s0ixecfilter)" : "NOT ready", ecGpe, gEcCmd, gEcData, ecPortsFromEcdt ? "ECDT" : "default",
 	         sciGsi, x2 ? "x2APIC" : "xAPIC", mwait, gIoapic != nullptr,
@@ -221,7 +261,7 @@ void S0ixStandby::ecFilterSetup()
 // Active action, interrupts off, before anything else reads the wake status.
 void S0ixStandby::ecFilterLoop()
 {
-	gLoops = 0; gSeqN = 0; gExit = 9;
+	gLoops = 0; gSeqN = 0; gExit = 9; gDrainIncomplete = false;
 	if (!gReady || !ecFilter || ecGpe == 0xFFFFFFFF) return;
 	gIoapic[0] = 0x10 + 2u * sciGsi;                                 // RTE low of the SCI's GSI (FADT SCI_INT)
 	const uint8_t v = (uint8_t)(gIoapic[4] & 0xFF);
@@ -231,29 +271,25 @@ void S0ixStandby::ecFilterLoop()
 	const uint32_t grp = (ecGpe / 32) * 4, bit = 1u << (ecGpe % 32);
 	for (;;) {
 		const uint16_t pm1 = pm1StsPort ? inw(pm1StsPort) : 0;
-		if (pm1 & ((1u << 8) | (1u << 10))) { gExit = 1; break; }     // PWRBTN_STS, RTC_STS
 		bool other = false, ec = false;
-		for (uint32_t i = 0; i + 4 <= gpe0Half; i += 4) {
-			uint32_t act = inl((uint16_t)(gpe0StsPort + i)) & inl((uint16_t)(gpe0EnPort + i));
-			if (i == grp) { ec = act & bit; act &= ~bit; }
-			if (act) other = true;
+		if (pm1 & ((1u << 8) | (1u << 10))) {
+			gExit = 1;                                                // PWRBTN_STS, RTC_STS
+		} else {
+			for (uint32_t i = 0; i + 4 <= gpe0Half; i += 4) {
+				uint32_t act = inl((uint16_t)(gpe0StsPort + i)) & inl((uint16_t)(gpe0EnPort + i));
+				if (i == grp) { ec = act & bit; act &= ~bit; }
+				if (act) other = true;
+			}
+			if (other) gExit = 2;
+			else if (!ec) gExit = 3;
 		}
-		if (other) { gExit = 2; break; }
-		if (!ec) { gExit = 3; break; }
-		bool wake = false, any = false;
-		for (int i = 0; i < 8 && (inb(gEcCmd) & 0x20); i++) {          // SCI_EVT: read the queued events
-			if (!ecWait(0x02, 0)) break;
-			outb(gEcCmd, 0x84);                                       // QR_EC
-			if (!ecWait(0x01, 0x01)) break;
-			const uint8_t q = inb(gEcData);
-			if (!q) continue;
-			any = true;
-			gLastQ = q;
-			if (!(gQMap[q >> 5] & (1u << (q & 31)))) { gQMap[q >> 5] |= 1u << (q & 31); if (gOrderN < sizeof(gOrder)) gOrder[gOrderN++] = q; }
-			const bool ign = gIgnore[q >> 5] & (1u << (q & 31));
-			if (gSeqN < sizeof(gSeq)) gSeq[gSeqN++] = ign ? q : 0;
-			if (ign) gQIgnored++; else wake = true;
-		}
+		// A simultaneous wake may have a queued query even with EC GPE
+		// disabled. Leave raw status for IOPlatformActiveAction and ACPI.
+		const bool ecOnly = gExit != 1 && !other && ec;
+		bool wake, any;
+		gDrainIncomplete = !drainEcQueries(ecOnly, wake, any);
+		if (!ecOnly) break;
+		if (gDrainIncomplete) { gExit = 10; break; }
 		if (!any) gEmpty++;
 		if (wake) { gExit = 4; break; }
 		outl((uint16_t)(gpe0StsPort + grp), bit);                    // EC GPE status: write 1 to clear
@@ -289,22 +325,34 @@ void S0ixStandby::ecFilterWake()
 void S0ixStandby::ecFilterReplay(thread_call_param_t self, thread_call_param_t)
 {
 	S0ixStandby *me = static_cast<S0ixStandby *>(self);
-	uint8_t q[32];
+	uint8_t q[kQueryLimit];
 	const uint8_t n = gOrderN;
 	for (uint8_t i = 0; i < n; i++) q[i] = gOrder[i];
 	gOrderN = 0;
 	for (auto &m : gQMap) m = 0;
+	uint32_t failures = 0;
 	for (uint8_t i = 0; i < n && gEcDev; i++) {
 		char name[8]; snprintf(name, sizeof(name), "_Q%02X", q[i]);
-		gEcDev->evaluateObject(name);
+		const auto rc = gEcDev->evaluateObject(name);
+		if (rc != kIOReturnSuccess) {
+			failures++;
+			LOG("EC replay %s failed: 0x%x", name, (unsigned)rc);
+		}
 	}
+	char replay[96];
+	snprintf(replay, sizeof(replay), "#%u: %u methods, %u failed%s", gSleeps, n, failures,
+	         gDrainIncomplete ? ", drain incomplete" : "");
+	me->setProperty("EC replay result", replay);
 	clock_sec_t sec; clock_usec_t us; clock_get_calendar_microtime(&sec, &us);
-	char h[120];
+	char h[sizeof(gHist[0])];
 	int k = snprintf(h, sizeof(h), "#%u %02lu:%02lu:%02lu UTC %s, %u ignored wakes, queries:", gSleeps,
 	                 (unsigned long)((sec / 3600) % 24), (unsigned long)((sec / 60) % 60), (unsigned long)(sec % 60),
-	                 gExit < 10 ? kExit[gExit] : "?", gLoops);
-	for (uint8_t i = 0; i < gSeqN && k > 0 && k < (int)sizeof(h) - 6; i++)
-		k += gSeq[i] ? snprintf(h + k, sizeof(h) - (size_t)k, " %02X", gSeq[i]) : snprintf(h + k, sizeof(h) - (size_t)k, " [%02X]", gLastQ);
+	                 gExit < sizeof(kExit) / sizeof(kExit[0]) ? kExit[gExit] : "?", gLoops);
+	for (uint8_t i = 0; i < gSeqN && k > 0 && k < (int)sizeof(h) - 6; i++) {
+		const uint8_t code = gSeq[i];
+		const bool ignored = gIgnore[code >> 5] & (1u << (code & 31));
+		k += snprintf(h + k, sizeof(h) - (size_t)k, ignored ? " %02X" : " [%02X]", code);
+	}
 	if (!gSeqN && k > 0 && k < (int)sizeof(h) - 6) snprintf(h + k, sizeof(h) - (size_t)k, " none");
 	snprintf(gHist[gHistN % 16], sizeof(gHist[0]), "%s", h);
 	gHistN++;

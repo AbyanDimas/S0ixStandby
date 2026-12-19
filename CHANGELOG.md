@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.10.10 (unreleased)
+## 0.10.11 (unreleased)
+
+- EC filter (`-s0ixecfilter`, PR #31 by lppsuixn, #24): pending EC queries
+  are now read and replayed after wake also when the wake isn't an EC event
+  (power button / RTC, another GPE) or macOS left the EC GPE disabled during
+  Deep Idle. Before, the filter exited before reading `QR_EC`, so such
+  queries were never executed: on the Dynabook G83/HS a lid-open `_Q38` was
+  lost, `\_SB.LID` stayed closed and the backlight stayed off. Up to 32
+  queries within the previous 8-transaction delay budget; if a drain can't
+  finish, filtering stops (exit `EC pending`). Multi-query logging fixed,
+  setup fails cleanly if the replay thread call can't be allocated, new
+  `EC replay result` property, failed `_Qxx` evaluations logged.
+- `tests/ec_replay.py`: host unit tests for the EC filter loop (20 cases),
+  run in CI.
+
+## 0.10.10 (2026-12-19)
 
 - Residency after a hibernation resume (#14): the PMC counter restarts in
   S4, so across a resume from hibernation `wake - sleep` wrapped to a huge
