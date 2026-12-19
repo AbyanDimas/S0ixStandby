@@ -103,10 +103,14 @@ private:
 	// in D3hot (nothing uses them).
 	enum { kMaxD3 = 16 };
 	bool d3Unbound {false};
+	bool d3SleepOnly {false};
 	bool rtsxPM {false};
 	IOLock *d3Lock {nullptr};
 	IOPCIDevice *d3Dev[kMaxD3] {};
 	UInt8 d3Cap[kMaxD3] {};
+	bool d3Touched[kMaxD3] {};
+	uint16_t d3PmSaved[kMaxD3] {};
+	uint32_t d3Cfg[kMaxD3][16] {};
 	uint32_t d3Count {0};
 	IOTimerEventSource *scanTimer {nullptr};
 	void scanUnbound();
@@ -129,6 +133,7 @@ private:
 	IOTimerEventSource *liveTimer {nullptr};
 	static void liveTimerFired(OSObject *owner, IOTimerEventSource *sender);
 	void d3Enter();
+	void d3Exit();
 
 	static void scanTimerFired(OSObject *owner, IOTimerEventSource *sender);
 	void readCStates(uint64_t *out);
@@ -182,6 +187,9 @@ private:
 		GpuState gpuAtSleep, gpuAtWake;
 		uint32_t gpuVerdict, gpuResetResult, gpuResetUs, gpuEnginesReady;
 		uint16_t wifiPmcsrSleep, wifiPmcsrWake;
+		bool rtwValid;
+		uint8_t rtwDbiSaved, rtwDbiAfter, rtwDbiRestored;
+		uint16_t rtwDid;
 		bool hdaValid;
 		bool solValid, solRestored;
 		uint16_t solPmBefore, solPmHalt, solPmWake;
@@ -248,11 +256,20 @@ private:
 	// do. IOPCIFamily then also runs the device's ACPI _PS3 and restores its
 	// config space on wake. PMCSR is sampled at the sleep/wake actions.
 	bool wifiPM {false};
+	bool rtwPM {false};
 	IOPCIDevice *wifiDev {nullptr};
+	IOMemoryMap *wifiMap {nullptr};
+	volatile uint8_t *wifiBar2 {nullptr};
 	UInt8 wifiPmCap {0};
+	uint16_t wifiDid {0};
 	uint32_t wifiTries {0};
 	IOTimerEventSource *wifiTimer {nullptr};
 	uint16_t wifiPmcsrSleep {0xFFFF}, wifiPmcsrWake {0xFFFF};
+	uint16_t rtwCmdSaved {0xFFFF}, rtwPmSaved {0xFFFF};
+	uint8_t rtwDbiSaved {0xFF}, rtwDbiAfter {0xFF}, rtwDbiRestored {0xFF};
+	bool rtwTouched {false}, rtwSleepValid {false};
+	void rtwSleep();
+	void rtwWake();
 	static void wifiTimerFired(OSObject *owner, IOTimerEventSource *sender);
 	bool setupWifiPM();
 	bool wifiPMDone {false};

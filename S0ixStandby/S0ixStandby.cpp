@@ -361,6 +361,7 @@ bool S0ixStandby::start(IOService *provider)
 	gDebug = bootArg("-s0ixdbg");
 	pmcDump = bootArg("-s0ixpmcdump");
 	d3Unbound = bootArg("-s0ixd3");
+	d3SleepOnly = bootArg("-s0ixd3sleep");
 	rtsxPM = bootArg("-s0ixrtsxpm");
 	dsmEnabled = !bootArg("-s0ixnodsm");
 	// GPU reset at Deep Idle wake: on by default (Gen11/Gen12 iGPU only,
@@ -372,6 +373,7 @@ bool S0ixStandby::start(IOService *provider)
 	gpuReset = !bootArg("-s0ixnogpureset");
 	gpuResetForced = bootArg("-s0ixgpureset");
 	wifiPM = bootArg("-s0ixwifipm");
+	rtwPM = bootArg("-s0ixrtwpm");
 	hdaCgMask = bootArg("-s0ixhdapm") ? 0x00FB09FFu : 0u;
 	ishPM = bootArg("-s0ixishpm");
 	solPM = !bootArg("-s0ixnosold3");   // on by default since 0.5.15
@@ -477,6 +479,7 @@ bool S0ixStandby::start(IOService *provider)
 		}
 	}
 	setProperty("D3 unbound devices", d3Unbound);
+	if (d3Unbound) setProperty("D3 sleep-only (-s0ixd3sleep)", d3SleepOnly);
 
 	if (workLoop) {
 		// The Wi-Fi driver must be attached first: look 30 s after boot (the
@@ -599,6 +602,8 @@ void S0ixStandby::free()
 	OSSafeReleaseNULL(liveTimer);
 	OSSafeReleaseNULL(gpuTimer);
 	OSSafeReleaseNULL(wifiTimer);
+	wifiBar2 = nullptr;
+	OSSafeReleaseNULL(wifiMap);
 	OSSafeReleaseNULL(wifiDev);
 	OSSafeReleaseNULL(hdaDev);
 	OSSafeReleaseNULL(solDev);
@@ -1112,23 +1117,30 @@ void S0ixStandby::scanUnbound()
 
 	IOLockLock(d3Lock);
 	for (uint32_t i = 0; i < d3Count; i++) OSSafeReleaseNULL(d3Dev[i]);
-	for (uint32_t i = 0; i < n; i++) { d3Dev[i] = found[i]; d3Cap[i] = cap[i]; }
+	for (uint32_t i = 0; i < n; i++) {
+		d3Dev[i] = found[i];
+		d3Cap[i] = cap[i];
+		d3Touched[i] = false;
+	}
 	d3Count = n;
 	IOLockUnlock(d3Lock);
 
 	if (names) { setProperty("D3 devices", names); names->release(); }
-	LOG("%u driverless PCI endpoint(s) put in D3hot", n);
+	LOG("%u driverless PCI endpoint(s) %s", n, d3SleepOnly ? "armed for D3hot in sleep" : "put in D3hot");
 
-	// They have no driver, so nothing uses them: keep them in D3hot while
-	// awake too. Gives firmware-managed blocks (e.g. ISH) time to power down
-	// before the next sleep.
-	IOLockLock(d3Lock);
-	for (uint32_t i = 0; i < d3Count; i++) {
-		UInt16 pmcsr = d3Dev[i]->configRead16(d3Cap[i] + 4);
-		if ((pmcsr & 3) == 0)
-			d3Dev[i]->configWrite16(d3Cap[i] + 4, (UInt16)((pmcsr & ~3) | 3));
+	// By default (-s0ixd3), keep driverless devices in D3hot while awake too
+	// so firmware-managed blocks (e.g. ISH) can power down before sleep.
+	// With -s0ixd3sleep, leave CPU/DPTF/GNA endpoints in D0 while awake and
+	// transition D0 -> D3hot -> D0 around Deep Idle sleep/wake only.
+	if (!d3SleepOnly) {
+		IOLockLock(d3Lock);
+		for (uint32_t i = 0; i < d3Count; i++) {
+			UInt16 pmcsr = d3Dev[i]->configRead16(d3Cap[i] + 4);
+			if ((pmcsr & 3) == 0)
+				d3Dev[i]->configWrite16(d3Cap[i] + 4, (UInt16)((pmcsr & ~3) | 3));
+		}
+		IOLockUnlock(d3Lock);
 	}
-	IOLockUnlock(d3Lock);
 }
 
 void S0ixStandby::wifiTimerFired(OSObject *owner, IOTimerEventSource *)
@@ -1238,21 +1250,171 @@ bool S0ixStandby::setupWifiPM()
 	if (ret != kIOReturnSuccess || !pm) { found->release(); return true; }   // done, nothing to sample
 	wifiDev = found;
 	wifiPmCap = pm;
+	wifiDid = (uint16_t)(id >> 16);
+	if (rtwPM && (id & 0xFFFFu) == 0x10ECu &&
+	    (wifiDid == 0xC822u || wifiDid == 0xB822u || wifiDid == 0xC821u)) {
+		wifiMap = found->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress2);
+		if (wifiMap && wifiMap->getVirtualAddress() && wifiMap->getLength() >= 0x400) {
+			wifiBar2 = reinterpret_cast<volatile uint8_t *>(wifiMap->getVirtualAddress());
+			setProperty("RTL8822CE PM", "ready (-s0ixrtwpm)");
+		} else {
+			OSSafeReleaseNULL(wifiMap);
+			setProperty("RTL8822CE PM", "failed to map BAR2");
+		}
+	}
 	return true;
 }
 
+static bool rtwDbiRead8(volatile uint8_t *bar2, uint16_t addr, uint8_t &out)
+{
+	uint16_t readAddr = addr & 0x0FFCu;
+	*reinterpret_cast<volatile uint16_t *>(bar2 + 0x03F0u) = readAddr;
+	*reinterpret_cast<volatile uint8_t *>(bar2 + 0x03F2u) = 0x02u;  // BIT_DBI_RFLAG >> 16
+	for (int i = 0; i < 40; i++) {
+		if (*reinterpret_cast<volatile uint8_t *>(bar2 + 0x03F2u) == 0) {
+			out = *reinterpret_cast<volatile uint8_t *>(bar2 + 0x03ECu + (addr & 3u));
+			return true;
+		}
+		IODelay(10);
+	}
+	return false;
+}
+
+static bool rtwDbiWrite8(volatile uint8_t *bar2, uint16_t addr, uint8_t data)
+{
+	uint16_t rem = addr & 3u;
+	uint16_t writeAddr = (addr & 0x0FFCu) | (uint16_t)((1u << rem) << 12);
+	*reinterpret_cast<volatile uint8_t *>(bar2 + 0x03E8u + rem) = data;
+	*reinterpret_cast<volatile uint16_t *>(bar2 + 0x03F0u) = writeAddr;
+	*reinterpret_cast<volatile uint8_t *>(bar2 + 0x03F2u) = 0x01u;  // BIT_DBI_WFLAG >> 16
+	for (int i = 0; i < 40; i++) {
+		if (*reinterpret_cast<volatile uint8_t *>(bar2 + 0x03F2u) == 0)
+			return true;
+		IODelay(10);
+	}
+	return false;
+}
+
+void S0ixStandby::rtwSleep()
+{
+	rtwTouched = false;
+	rtwSleepValid = false;
+	if (!rtwPM || !wifiDev || !wifiBar2 || !wifiPmCap) return;
+	uint16_t pm = wifiDev->configRead16(wifiPmCap + 4);
+	uint16_t cmd = wifiDev->configRead16(kIOPCIConfigCommand);
+	if (pm == 0xFFFFu || cmd == 0xFFFFu) return;
+	rtwPmSaved = pm;
+	rtwCmdSaved = cmd;
+	if ((pm & 3u) != 0) {
+		wifiDev->configWrite16(wifiPmCap + 4, (uint16_t)(pm & ~3u));
+		IODelay(2000);
+	}
+	if (wifiDev->configRead32(kIOPCIConfigVendorID) == 0xFFFFFFFFu) {
+		wifiDev->configWrite16(wifiPmCap + 4, pm);
+		return;
+	}
+	if ((cmd & 0x0002u) == 0) {
+		wifiDev->configWrite16(kIOPCIConfigCommand, (uint16_t)(cmd | 0x0002u));
+		IODelay(100);
+	}
+	uint8_t cur = 0xFF, next = 0xFF;
+	bool ok = rtwDbiRead8(wifiBar2, 0x0719u, cur);
+	if (ok) {
+		rtwDbiSaved = cur;
+		// Linux rtw_pci_link_cfg + rtw_pci_link_ps + rtw_pci_clkreq_pad_low:
+		// enable CLKREQ_SW_EN (b4) & L1_SW_EN (b3), pull CLKREQ_N_PAD low (b0=0).
+		uint8_t want = (uint8_t)((cur | 0x18u) & ~0x01u);
+		ok = rtwDbiWrite8(wifiBar2, 0x0719u, want) && rtwDbiRead8(wifiBar2, 0x0719u, next);
+	}
+	wifiDev->configWrite16(kIOPCIConfigCommand, cmd);
+	if ((pm & 3u) != 0)
+		wifiDev->configWrite16(wifiPmCap + 4, pm);
+	rtwDbiAfter = next;
+	rtwDbiRestored = 0xFF;
+	rtwTouched = ok;
+	rtwSleepValid = true;
+}
+
+void S0ixStandby::rtwWake()
+{
+	if (!rtwTouched || !wifiDev || !wifiBar2 || !wifiPmCap) return;
+	uint16_t pm = wifiDev->configRead16(wifiPmCap + 4);
+	uint16_t cmd = wifiDev->configRead16(kIOPCIConfigCommand);
+	if (pm == 0xFFFFu || cmd == 0xFFFFu) { rtwTouched = false; return; }
+	if ((pm & 3u) != 0) {
+		wifiDev->configWrite16(wifiPmCap + 4, (uint16_t)(pm & ~3u));
+		IODelay(2000);
+	}
+	if (wifiDev->configRead32(kIOPCIConfigVendorID) != 0xFFFFFFFFu) {
+		if ((cmd & 0x0002u) == 0) {
+			wifiDev->configWrite16(kIOPCIConfigCommand, (uint16_t)(cmd | 0x0002u));
+			IODelay(100);
+		}
+		if (rtwDbiWrite8(wifiBar2, 0x0719u, rtwDbiSaved))
+			(void)rtwDbiRead8(wifiBar2, 0x0719u, rtwDbiRestored);
+		wifiDev->configWrite16(kIOPCIConfigCommand, cmd);
+	}
+	if ((pm & 3u) != 0)
+		wifiDev->configWrite16(wifiPmCap + 4, pm);
+	rtwTouched = false;
+}
+
 // PMCSR is at capability + 4; bits 1:0 = power state (0 = D0, 3 = D3hot).
-// Re-asserts D3hot before each Deep Idle (in case firmware brought a device
-// back to D0). Devices stay in D3hot after wake: they have no driver.
+// Re-asserts D3hot before each Deep Idle. With -s0ixd3sleep, saves config
+// header and returns endpoints to D0 in d3Exit() on wake.
 void S0ixStandby::d3Enter()
 {
 	if (!d3Unbound || !d3Lock) return;
 	IOLockLock(d3Lock);
 	for (uint32_t i = 0; i < d3Count; i++) {
+		d3Touched[i] = false;
 		UInt16 pmcsr = d3Dev[i]->configRead16(d3Cap[i] + 4);
-		if ((pmcsr & 3) == 0)
-			d3Dev[i]->configWrite16(d3Cap[i] + 4, (UInt16)((pmcsr & ~3) | 3));
+		if (pmcsr == 0xFFFF) continue;
+		if ((pmcsr & 3) == 0) {
+			if (d3SleepOnly) {
+				d3PmSaved[i] = pmcsr;
+				for (uint32_t k = 0; k < 16; k++)
+					d3Cfg[i][k] = d3Dev[i]->configRead32((UInt8)(k * 4));
+				d3Dev[i]->configWrite16(d3Cap[i] + 4, (UInt16)((pmcsr & ~0x8003u) | 3u));
+				d3Touched[i] = true;
+			} else {
+				d3Dev[i]->configWrite16(d3Cap[i] + 4, (UInt16)((pmcsr & ~3) | 3));
+			}
+		}
 	}
+	IOLockUnlock(d3Lock);
+}
+
+void S0ixStandby::d3Exit()
+{
+	if (!d3Unbound || !d3SleepOnly || !d3Lock) return;
+	IOLockLock(d3Lock);
+	bool anyRestored = false;
+	for (uint32_t i = 0; i < d3Count; i++) {
+		if (!d3Touched[i]) continue;
+		UInt16 pmcsr = d3Dev[i]->configRead16(d3Cap[i] + 4);
+		if (pmcsr != 0xFFFF) {
+			d3Dev[i]->configWrite16(d3Cap[i] + 4, (UInt16)((pmcsr & ~0x8003u) | (d3PmSaved[i] & 3u)));
+			anyRestored = true;
+		}
+	}
+	if (anyRestored) {
+		IODelay(10000);   // PCI PM: 10 ms recovery from D3hot to D0
+		for (uint32_t i = 0; i < d3Count; i++) {
+			if (!d3Touched[i]) continue;
+			bool reset = false;
+			for (uint32_t k = 4; k <= 9; k++)
+				if (d3Dev[i]->configRead32((UInt8)(k * 4)) != d3Cfg[i][k]) { reset = true; break; }
+			if (reset) {
+				for (uint32_t k = 4; k <= 9; k++)
+					d3Dev[i]->configWrite32((UInt8)(k * 4), d3Cfg[i][k]);
+				d3Dev[i]->configWrite32(0x3C, d3Cfg[i][15]);
+				d3Dev[i]->configWrite16(0x04, (uint16_t)d3Cfg[i][1]);
+			}
+			d3Touched[i] = false;
+		}
+	}
+	for (uint32_t i = 0; i < d3Count; i++) d3Touched[i] = false;
 	IOLockUnlock(d3Lock);
 }
 
@@ -2556,6 +2718,7 @@ void S0ixStandby::onSleep()
 	}
 	// Drivers (and IOPCIFamily's D3 transition) are done by now.
 	wifiPmcsrSleep = wifiDev ? wifiDev->configRead16(wifiPmCap + 4) : 0xFFFF;
+	if (lastSleepType == kSleepTypeDeepIdle) rtwSleep(); else rtwSleepValid = false;
 	if (lastSleepType == kSleepTypeDeepIdle) hdaSleep();
 	if (lastSleepType == kSleepTypeDeepIdle) ishSleep(); else ishSleepValid = false;
 	if (lastSleepType == kSleepTypeDeepIdle) solSleep();
@@ -2638,9 +2801,11 @@ void S0ixStandby::onWake()
 	hdaWake();
 	ishWake();
 	solWake();
+	d3Exit();
 	lanWake();
 	lpssWake();
 	sataSlumberWake();
+	rtwWake();
 	// Before any driver wakes: Apple's accelerator restarts the engines later.
 	if (gpuMMIO) {
 		dispCapture(dispAtWake, &dispAtSleep);
@@ -2675,6 +2840,8 @@ void S0ixStandby::onWake()
 	snap.gpuVerdict = gpuVerdict; snap.gpuResetResult = gpuResetResult;
 	snap.gpuResetUs = gpuResetUs; snap.gpuEnginesReady = gpuEnginesReady;
 	snap.wifiPmcsrSleep = wifiPmcsrSleep; snap.wifiPmcsrWake = wifiPmcsrWake;
+	snap.rtwValid = rtwSleepValid; snap.rtwDid = wifiDid;
+	snap.rtwDbiSaved = rtwDbiSaved; snap.rtwDbiAfter = rtwDbiAfter; snap.rtwDbiRestored = rtwDbiRestored;
 	snap.hdaValid = hdaSleepValid;
 	snap.solValid = solSleepValid; snap.solPmBefore = solPmBefore;
 	snap.solPmHalt = solPmHalt; snap.solPmWake = solPmWake; snap.solRestored = solRestored;
@@ -2870,6 +3037,12 @@ void S0ixStandby::publish()
 		snprintf(w, sizeof(w), "at sleep action D%u (0x%04x), at wake action D%u (0x%04x)",
 		         snap.wifiPmcsrSleep & 3, snap.wifiPmcsrSleep, snap.wifiPmcsrWake & 3, snap.wifiPmcsrWake);
 		setProperty("Wi-Fi PCI power state", w);
+		if (snap.rtwValid) {
+			char rw[96];
+			snprintf(rw, sizeof(rw), "01:00.0 10ec:%04x: DBI 0x0719 0x%02x->0x%02x (wake 0x%02x)",
+			         snap.rtwDid, snap.rtwDbiSaved, snap.rtwDbiAfter, snap.rtwDbiRestored);
+			setProperty("RTL8822CE PM", rw);
+		}
 	}
 
 	if (snap.pmcHaltValid) {
