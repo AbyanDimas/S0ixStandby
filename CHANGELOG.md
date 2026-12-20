@@ -12,6 +12,9 @@
   (0xF0) as Linux does. Properties `RTS524A PM` / `RTS525A PM`. On merge: no
   BAR fallback on the 525A.
 
+- docs: PLATFORMS row for the Dynabook G83/HS with NVMe (#24): SLP_S0 99.77 %
+  over a 12 h overnight battery sleep, with the boot-args and the owner's EFI.
+
 ## 0.10.12 (2026-12-20)
 
 - `Last LPM substates` after a hibernation resume (PR #33 by YangZhou91): the
