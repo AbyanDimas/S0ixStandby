@@ -2919,7 +2919,10 @@ void S0ixStandby::publish()
 		         ishDid, snap.ishAckCount, snap.ishFwPre, snap.ishFwPost, snap.ishPmSleep & 3, snap.ishPmSleep);
 		setProperty("ISH PCI power state", s);
 	}
-	if (snap.lpmValid) {
+	if (hibResume) {
+		// The substate counters also restart in S4. Drop the previous cycle's sample.
+		removeProperty("Last LPM substates");
+	} else if (snap.lpmValid) {
 		uint32_t d0 = snap.lpmRes0Wake - snap.lpmRes0Sleep;
 		uint32_t d3 = snap.lpmRes3Wake - snap.lpmRes3Sleep;
 		uint64_t ms0 = (uint64_t)d0 * 1000ULL / 32768ULL;

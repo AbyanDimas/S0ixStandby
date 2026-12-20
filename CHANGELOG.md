@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.10.11 (unreleased)
+## 0.10.12 (unreleased)
+
+- `Last LPM substates` after a hibernation resume (PR #33 by YangZhou91): the
+  S0i2.0 / S0i3.0 counters also restart in S4, so the unsigned difference
+  wrapped to a huge value (e.g. 120,261 s of S0i2.0). On a cycle that resumed
+  from hibernation the property is now removed, so neither a wrong value nor
+  the previous sleep's is shown; a normal 32-bit wrap in Deep Idle is still
+  handled. HOW-IT-WORKS updated.
+
+## 0.10.11 (2026-12-19)
 
 - EC filter (`-s0ixecfilter`, PR #31 by lppsuixn, #24): pending EC queries
   are now read and replayed after wake also when the wake isn't an EC event
