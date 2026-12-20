@@ -1,6 +1,18 @@
 # Changelog
 
-## 0.10.12 (unreleased)
+## 0.10.13 (unreleased)
+
+- `-s0ixrtsxpm` covers the Realtek **RTS524A** (10ec:524a) and **RTS525A**
+  (10ec:525a) as well (PR #32 by amirrhamzh): the same `HAIMR` power-down as
+  Linux `rts52xa_force_power_down()`, with the 525A's registers in BAR1.
+  Dell Latitude 7420 (TGL-LP, RTS525A): SPB cleared at the halt, SLP_S0
+  99.91 % of a 5 min battery sleep, and 98.1 % with S0i3.0 97 % with
+  `-s0ixishpm` added. The RTS524A is included from the Linux code and not
+  hardware-tested. `AUTOLOAD_CFG1` now clears the full `CD_RESUME_EN_MASK`
+  (0xF0) as Linux does. Properties `RTS524A PM` / `RTS525A PM`. On merge: no
+  BAR fallback on the 525A.
+
+## 0.10.12 (2026-12-20)
 
 - `Last LPM substates` after a hibernation resume (PR #33 by YangZhou91): the
   S0i2.0 / S0i3.0 counters also restart in S4, so the unsigned difference

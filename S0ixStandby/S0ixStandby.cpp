@@ -1014,16 +1014,22 @@ void S0ixStandby::scanTimerFired(OSObject *owner, IOTimerEventSource *)
 		self->scanUnbound();
 }
 
-// Realtek RTS522A (10ec:522a) chip-level power-down before PCI D3hot.
-// Putting an unbound RTS522A in D3hot alone leaves internal PHY/clock domains
-// active and keeps its PCIe root port (e.g. PMC SPA) from gating, holding
+// Realtek RTS522A / RTS524A / RTS525A (10ec:522a, 10ec:524a, 10ec:525a)
+// chip-level power-down before PCI D3hot.
+// Putting an unbound reader in D3hot alone leaves internal PHY/clock domains
+// active and keeps its PCIe root port (e.g. PMC SPA/SPB) from gating, holding
 // SLP_S0 at 0 even at PC10 99%. Sequence matches Linux rts522a_force_power_down
-// (drivers/misc/cardreader/rts5227.c) via the BAR0 HAIMR register (0x10).
+// (rts5227.c) and rts52xa_force_power_down (rts5249.c) via the HAIMR register
+// (0x10; BAR0 on 522A/524A, BAR1 on 525A per rtsx_pcr.c).
 void S0ixStandby::rtsxPowerDown(IOPCIDevice *dev)
 {
 	if (!rtsxPM || !dev || dev->getClient()) return;
 	uint32_t id = dev->configRead32(kIOPCIConfigVendorID);
-	if ((id & 0xFFFFu) != 0x10ECu || (id >> 16) != 0x522Au) return;
+	uint16_t vid = (uint16_t)(id & 0xFFFFu);
+	uint16_t did = (uint16_t)(id >> 16);
+	if (vid != 0x10ECu || (did != 0x522Au && did != 0x524Au && did != 0x525Au)) return;
+	const char *chip = (did == 0x525Au) ? "RTS525A" : (did == 0x524Au ? "RTS524A" : "RTS522A");
+	const char *prop = (did == 0x525Au) ? "RTS525A PM" : (did == 0x524Au ? "RTS524A PM" : "RTS522A PM");
 	UInt8 pmCap = 0;
 	if (!dev->findPCICapability(kIOPCIPowerManagementCapability, &pmCap) || !pmCap) return;
 	uint16_t pm = dev->configRead16(pmCap + 4);
@@ -1039,10 +1045,14 @@ void S0ixStandby::rtsxPowerDown(IOPCIDevice *dev)
 		dev->configWrite16(kIOPCIConfigCommand, (uint16_t)(cmd | 0x0402u));
 		IOSleep(2);
 	}
-	IOMemoryMap *map = dev->mapDeviceMemoryWithIndex(0);
+	UInt8 barReg = (did == 0x525Au) ? kIOPCIConfigBaseAddress1 : kIOPCIConfigBaseAddress0;
+	IOMemoryMap *map = dev->mapDeviceMemoryWithRegister(barReg, kIOMapInhibitCache);
+	// No fallback on the 525A: its registers are in BAR1 only, and memory
+	// range 0 may be something else.
+	if (!map && did != 0x525Au) map = dev->mapDeviceMemoryWithIndex(0);
 	if (!map || !map->getVirtualAddress() || map->getLength() < 0x100) {
 		OSSafeReleaseNULL(map);
-		setProperty("RTS522A PM", "failed to map BAR0");
+		setProperty(prop, did == 0x525Au ? "failed to map BAR1" : "failed to map BAR0");
 		return;
 	}
 	volatile uint32_t *haimr = reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress() + 0x10);
@@ -1070,10 +1080,10 @@ void S0ixStandby::rtsxPowerDown(IOPCIDevice *dev)
 	ok &= wrReg(0xFE58, 0x01, 0x01);  // PM_CLK_FORCE_CTL |= CLK_PM_EN
 	ok &= wrReg(0xFF01, 0xFF, 0x00);  // AUTOLOAD_CFG_BASE + 1 = 0
 	ok &= wrReg(0xFF02, 0xFF, 0x00);  // AUTOLOAD_CFG_BASE + 2 = 0
-	ok &= wrReg(0xFF03, 0x81, 0x00);  // PETXCFG: FORCE_CLKREQ_HIGH=0 (b7), RELINK_TIME=0 (b0)
-	ok &= wrReg(0xFF7C, 0x80, 0x00);  // RTS522A_AUTOLOAD_CFG1: CD_RESUME_EN=0
-	ok &= wrReg(0xFF7E, 0x11, 0x10);  // RTS522A_PM_CTRL3: D3_DELINK_MODE_EN=1, b0=0
-	ok &= wrReg(0xFF78, 0x30, 0x20);  // RTS522A_PME_FORCE_CTL: disable wake PME
+	ok &= wrReg(0xFF03, 0x81, 0x00);  // PETXCFG: FORCE_CLKREQ_LOW=0 (b7), RELINK_TIME=0 (b0)
+	ok &= wrReg(0xFF7C, 0xF0, 0x00);  // RTS522A/524A_AUTOLOAD_CFG1: CD_RESUME_EN_MASK=0
+	ok &= wrReg(0xFF7E, 0x11, 0x10);  // RTS522A/524A_PM_CTRL3: D3_DELINK_MODE_EN=1, b0=0
+	ok &= wrReg(0xFF78, 0x30, 0x20);  // RTS522A/524A_PME_FORCE_CTL: disable wake PME
 	ok &= wrReg(0xFC00, 0x03, 0x03);  // FPDCTL: ALL_POWER_DOWN
 	uint8_t clkA = 0xFF, petxA = 0xFF, pm3A = 0xFF, pmeA = 0xFF, fpdA = 0xFF;
 	(void)rdReg(0xFE58, clkA);
@@ -1083,10 +1093,10 @@ void S0ixStandby::rtsxPowerDown(IOPCIDevice *dev)
 	(void)rdReg(0xFC00, fpdA);
 	map->release();
 	char msg[192];
-	snprintf(msg, sizeof(msg), "10ec:522a ok=%u rd=%u CLK %02x->%02x PETX %02x->%02x PM3 %02x->%02x PME %02x->%02x FPD %02x->%02x",
-	         ok ? 1 : 0, r0 ? 1 : 0, clkB, clkA, petxB, petxA, pm3B, pm3A, pmeB, pmeA, fpdB, fpdA);
-	setProperty("RTS522A PM", msg);
-	LOG("RTS522A: %s", msg);
+	snprintf(msg, sizeof(msg), "10ec:%04x ok=%u rd=%u CLK %02x->%02x PETX %02x->%02x PM3 %02x->%02x PME %02x->%02x FPD %02x->%02x",
+	         did, ok ? 1 : 0, r0 ? 1 : 0, clkB, clkA, petxB, petxA, pm3B, pm3A, pmeB, pmeA, fpdB, fpdA);
+	setProperty(prop, msg);
+	LOG("%s: %s", chip, msg);
 }
 
 void S0ixStandby::scanUnbound()

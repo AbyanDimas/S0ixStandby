@@ -249,6 +249,8 @@ for b in $BLK; do
 		while IFS= read -r l; do L+=("  $l"); done <<< "$PORTS"
 		[ $done_sp -eq 1 ] && { say "${L[@]}"; continue; }; done_sp=1
 		has_dev ' 10ec:522a' && ! arg -s0ixrtsxpm && L+=("RTS522A card reader found: add -s0ixrtsxpm.")
+		has_dev ' 10ec:524a' && ! arg -s0ixrtsxpm && L+=("RTS524A card reader found: add -s0ixrtsxpm.")
+		has_dev ' 10ec:525a' && ! arg -s0ixrtsxpm && L+=("RTS525A card reader found: add -s0ixrtsxpm.")
 		has_dev ' 17a0:9755' && L+=("GL9755 card reader found: keep AppleSDXC for it, don't exclude it (#9: SPC cleared with its own driver).")
 		arg -s0ixd3 || L+=("Devices without a driver: -s0ixd3.")
 		arg -s0ixl12 || L+=("Links whose endpoint sits in D3hot reach L1.2 only with -s0ixl12.")
