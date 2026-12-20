@@ -79,6 +79,7 @@ void S0ixStandby::setupSata()
 	sataId = found->configRead32(kIOPCIConfigVendorID);
 	const uint32_t bar5 = found->configRead32(kIOPCIConfigBaseAddress5);
 	const uint64_t abar = bar5 & ~0xFULL;
+	sataAbar = abar;
 	if (!abar || bar5 == 0xFFFFFFFF) { setProperty("SATA link PM", "AHCI BAR5 not assigned"); return; }
 	if (IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(abar, 0x800, sataSlumber ? kIODirectionInOut : kIODirectionIn)) {
 		sataMap = md->map(kIOMapInhibitCache);
@@ -235,10 +236,27 @@ void S0ixStandby::sataEarlyWake()
 		sataCmdWake = sataDev->configRead16(kIOPCIConfigCommand);
 		if (sataPmCap) sataPmcsrWake = sataDev->configRead16(sataPmCap + 4);
 	}
-	// Raw CAP even if the sample turns out invalid: all-ones with memory
-	// decoding on means the AHCI registers themselves didn't answer (#30).
-	if (sataCmdWake == 0xFFFF || (sataCmdWake & 2)) sataCapWake = sataReg[kCap / 4];
-	sataCapture(sataAtWake);
+	sataBar5Wake = sataDev ? sataDev->configRead32(kIOPCIConfigBaseAddress5) : 0xFFFFFFFF;
+	sataWakeHow = 0;
+	if (sataCmdWake == 0xFFFF || (sataCmdWake & 2)) {
+		// Raw CAP even if the sample turns out invalid: all-ones with memory
+		// decoding on means the AHCI registers themselves didn't answer (#30).
+		sataCapWake = sataReg[kCap / 4];
+		sataCapture(sataAtWake);
+		sataWakeHow = 1;
+	} else if ((sataBar5Wake & ~0xFu) == (uint32_t)sataAbar) {
+		// Decoding off but BAR5 intact (G83/HS: Command 0x0000 at the wake
+		// action): turn memory decoding on for these reads only, then put the
+		// Command register back exactly as it was. Before any driver runs.
+		sataDev->configWrite16(kIOPCIConfigCommand, (uint16_t)(sataCmdWake | 2));
+		(void)sataDev->configRead16(kIOPCIConfigCommand);   // post the write
+		sataCapWake = sataReg[kCap / 4];
+		sataCapture(sataAtWake);
+		sataDev->configWrite16(kIOPCIConfigCommand, sataCmdWake);
+		sataWakeHow = 2;
+	} else {
+		sataWakeHow = 3;   // BAR5 reset too: decoding would hit a wrong address
+	}
 }
 
 void S0ixStandby::publishSata()
@@ -284,9 +302,16 @@ void S0ixStandby::publishSata()
 		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n,
 		      "; controller at wake (before I/O): D%u (PMCSR 0x%04x), Command 0x%04x (memory decoding %s), CAP 0x%08x",
 		      sataPmcsrWake & 3, sataPmcsrWake, sataCmdWake, (sataCmdWake & 2) ? "on" : "off", sataCapWake));
-		if (!(sataCmdWake & 2))
-			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, " -> port registers not read: memory decoding off"));
-		else if (sataCapWake == 0xFFFFFFFF)
+		snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, ", BAR5 0x%08x", sataBar5Wake));
+		if (sataWakeHow == 3)
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n,
+			      " -> port registers not read: memory decoding off and BAR5 reset (config space lost across the sleep)"));
+		else if (sataWakeHow == 0)
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, " -> port registers not read"));
+		if (sataWakeHow == 2)
+			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, " (decoding off: enabled for this read only, Command restored)"));
+		if (sataWakeHow == 3 || sataWakeHow == 0) {
+		} else if (sataCapWake == 0xFFFFFFFF)
 			snAdd(n, sizeof(buf), snprintf(buf + n, sizeof(buf) - n, " -> AHCI registers read all-ones with decoding on"));
 		else if (sataAtWake.valid) {
 			const AhciSnap &w = sataAtWake;

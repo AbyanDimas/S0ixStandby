@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.10.13 (unreleased)
+## 0.10.14 (unreleased)
+
+- `SATA link PM`, early-wake snapshot (#30): on the G83/HS the AHCI
+  controller reads D0 at the wake action but with its PCI Command register at
+  0 (memory decoding off), so the port registers couldn't be read. If BAR5
+  still holds the saved address, memory decoding is now turned on for these
+  reads only and the Command register put back exactly as it was, before any
+  driver runs. If BAR5 was reset too, nothing is read and the entry says the
+  config space was lost across the sleep. BAR5 is shown in the entry.
+
+## 0.10.13 (2026-12-20)
 
 - `-s0ixrtsxpm` covers the Realtek **RTS524A** (10ec:524a) and **RTS525A**
   (10ec:525a) as well (PR #32 by amirrhamzh): the same `HAIMR` power-down as

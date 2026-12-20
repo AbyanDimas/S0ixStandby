@@ -434,7 +434,9 @@ private:
 	void sataSlumberWake();
 	AhciSnap sataAtWake {};
 	uint16_t sataPmcsrWake {0xFFFF}, sataCmdWake {0xFFFF};
-	uint32_t sataCapWake {0xFFFFFFFF};
+	uint32_t sataCapWake {0xFFFFFFFF}, sataBar5Wake {0xFFFFFFFF};
+	uint64_t sataAbar {0};
+	uint8_t sataWakeHow {0};   // 1 read, 2 read with decoding briefly on, 3 BAR5 reset
 	uint8_t sataPmCap {0};
 	void sataEarlyWake();
 	void publishLtr();
