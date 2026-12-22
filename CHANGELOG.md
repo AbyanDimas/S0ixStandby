@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.10.17 (unreleased)
+## 0.10.18 (unreleased)
+
+- Sleep trace (s0ixtrace): the boot-time CMOS write check retries up to 3
+  times. One 840 G8 boot reported "write check FAILED (read 0x00)" although
+  the trace worked afterwards: the 0x72/0x73 pair has no lock shared with
+  AppleRTC or SMM. A retry that succeeds is reported as such. The
+  "CMOS bytes reading 0x00" scan reads each byte twice.
+
+## 0.10.17 (2026-12-22)
 
 - s0ix-suggest: no longer suggests -s0ixpcidump when it is already set; with
   it set and PC10 low, suggests a sleep without it first (#14).

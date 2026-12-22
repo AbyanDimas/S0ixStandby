@@ -1,7 +1,7 @@
 # Status and roadmap
 
 Where S0ixStandby stands, what is waiting on test results, and where it goes
-next. Updated with each release; as of **0.10.17 (2026-12-22)**. Details per
+next. Updated with each release; as of **0.10.18 (2026-12-22)**. Details per
 machine are in [PLATFORMS](PLATFORMS.md), the measurements in
 [FINDINGS](FINDINGS.md).
 

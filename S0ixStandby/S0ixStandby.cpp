@@ -2173,9 +2173,11 @@ void S0ixStandby::traceSetup()
 	{
 		char z[400]; size_t n = 0; z[0] = 0;
 		for (uint32_t i = 0x80; i <= 0xFF; ) {
-			if (cmosRamRead((uint8_t)i) != 0) { i++; continue; }
+			// Two reads must agree (see the write check below)
+			auto zero = [](uint32_t k) { return cmosRamRead((uint8_t)k) == 0 && cmosRamRead((uint8_t)k) == 0; };
+			if (!zero(i)) { i++; continue; }
 			uint32_t j = i;
-			while (j + 1 <= 0xFF && cmosRamRead((uint8_t)(j + 1)) == 0) j++;
+			while (j + 1 <= 0xFF && zero(j + 1)) j++;
 			int r = (j > i) ? snprintf(z + n, sizeof(z) - n, "%s0x%02x-0x%02x", n ? " " : "", i, j)
 			                : snprintf(z + n, sizeof(z) - n, "%s0x%02x", n ? " " : "", i);
 			if (r > 0) n = (size_t)r < sizeof(z) - n ? n + (size_t)r : sizeof(z) - 1;
@@ -2231,15 +2233,27 @@ void S0ixStandby::traceSetup()
 	else
 		snprintf(buf, sizeof(buf), "CMOS 0x%02x: no trace from the previous boot (byte was 0x%02x)", idx, prev);
 	traceByte = (uint8_t)idx;
-	trace(kTraceBoot);
 	// Read back at once: tells a byte the chipset ignores (extended bank
-	// disabled or locked) apart from one the firmware clears at boot.
-	uint8_t back = cmosRamRead(traceByte);
+	// disabled or locked) apart from one the firmware clears at boot. The
+	// 0x72/0x73 index/data pair has no lock shared with AppleRTC or SMM, so a
+	// single access at boot can lose a race (840 G8: one boot read 0x00, the
+	// trace worked afterwards): up to 3 tries, 1 ms apart.
+	uint8_t back = 0;
+	int tries = 0;
+	while (tries < 3) {
+		tries++;
+		trace(kTraceBoot);
+		back = cmosRamRead(traceByte);
+		if (back == kTraceBoot) break;
+		IOSleep(1);
+	}
 	size_t n = strlen(buf);
-	if (back == kTraceBoot)
+	if (back == kTraceBoot && tries == 1)
 		snprintf(buf + n, sizeof(buf) - n, "; write check ok");
+	else if (back == kTraceBoot)
+		snprintf(buf + n, sizeof(buf) - n, "; write check ok on try %d (a concurrent CMOS access at boot)", tries);
 	else
-		snprintf(buf + n, sizeof(buf) - n, "; write check FAILED (wrote 0xa0, read 0x%02x): "
+		snprintf(buf + n, sizeof(buf) - n, "; write check FAILED 3 times (wrote 0xa0, read 0x%02x): "
 		         "the extended CMOS bank looks disabled or locked on this machine", back);
 	setProperty("Sleep trace", buf);
 	LOG("sleep trace %s", buf);
