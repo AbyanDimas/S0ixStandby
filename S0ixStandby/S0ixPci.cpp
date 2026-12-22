@@ -228,7 +228,7 @@ bool S0ixStandby::ltrPageOk() const
 void S0ixStandby::ltrCaptureHalt()
 {
 	ltrHaltValid = false;
-	if (!pciDump || !ltrPageOk()) return;
+	if (!pciDump || !(pciDumpMask & 2) || !ltrPageOk()) return;
 	for (uint32_t i = 0; i < kLtrWords; i++) ltrAtHalt[i] = counterPage[(kLtrFirst - 0x1000u) / 4u + i];
 	ltrHaltValid = true;
 }

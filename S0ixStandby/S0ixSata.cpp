@@ -232,6 +232,7 @@ void S0ixStandby::sataEarlyWake()
 	sataCmdWake = 0xFFFF;
 	sataCapWake = 0xFFFFFFFF;
 	if (!sataReg) return;
+	if (pciDump && !(pciDumpMask & 4) && !sataSlumber) return;
 	if (sataDev) {
 		sataCmdWake = sataDev->configRead16(kIOPCIConfigCommand);
 		if (sataPmCap) sataPmcsrWake = sataDev->configRead16(sataPmCap + 4);

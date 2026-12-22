@@ -63,6 +63,8 @@
 //                          aggressive DevSleep can follow; ASP restored at wake (#30)
 //              s0ixd3skip=LIST  functions -s0ixd3 leaves in D0: device IDs (a76d) or
 //                          bus-0 slots (0d.3), hex, comma separated (#9)
+//              s0ixpcidumpmask=N  parts of -s0ixpcidump around the sleep: 1 config reads at
+//                          the sleep action, 2 PMC LTR at the halt, 4 SATA reads (7, #14)
 //              -s0ixtpmidle  once at start: firmware TPM (Intel PTT) CRB go idle and
 //                          locality relinquished, as Linux tpm_crb (S0ixTpm.cpp, #22)
 //              (default)   AMT Serial-over-LAN (00:16.3) to D3hot for the Deep
@@ -411,6 +413,10 @@ bool S0ixStandby::start(IOService *provider)
 	lpssPM = bootArg("-s0ixlpssd3");
 	tpmIdle = bootArg("-s0ixtpmidle");
 	pciDump = bootArg("-s0ixpcidump");
+	{
+		uint32_t m = 7;
+		if (PE_parse_boot_argn("s0ixpcidumpmask", &m, sizeof(m))) pciDumpMask = m & 7;
+	}
 	sataSlumber = bootArg("-s0ixsataslumber");
 	l12Enabled = bootArg("-s0ixl12");
 	l12ClkPM = l12Enabled && bootArg("-s0ixclkpm");
@@ -1953,7 +1959,7 @@ IOReturn S0ixStandby::callPlatformFunction(const OSSymbol *functionName, bool wa
 				gatingValid = true;
 			}
 			ltrCaptureHalt();
-			if (pciDump) sataHalt();
+			if (pciDump && (pciDumpMask & 4)) sataHalt();
 			return kIOReturnSuccess;
 		}
 		if (functionName->isEqualTo("IOPlatformActiveAction")) {
@@ -2621,9 +2627,9 @@ void S0ixStandby::onSleep()
 	if (lastSleepType == kSleepTypeDeepIdle) lpssSleep(); else lpssSleepValid = false;
 	if (lastSleepType == kSleepTypeDeepIdle) ltrIgnoreSleep();
 	if (lastSleepType == kSleepTypeDeepIdle && l12Enabled) l12Apply(); else l12Ran = false;
-	if (pciDump) pciSleep();
+	if (pciDump && (pciDumpMask & 1)) pciSleep();
 	if (lastSleepType == kSleepTypeDeepIdle) sataSlumberSleep();
-	if (pciDump) sataSleep();
+	if (pciDump && (pciDumpMask & 4)) sataSleep();
 	lpmSleepValid = false;
 	// The LPM registers sit in the same PMC page as the SLP_S0 counter only
 	// when that counter is PWRM+0x193C (TGL/ADL-P/RPL-P); checked here.

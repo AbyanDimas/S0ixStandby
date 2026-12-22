@@ -1,6 +1,18 @@
 # Changelog
 
-## 0.10.14 (unreleased)
+## 0.10.15 (unreleased)
+
+- `-s0ixpcidump` can change the result (#14): on the ThinkPad E16 Gen 3 the
+  package stayed at PC3 99 % with it and reached PC10 99 % with SLP_S0 at
+  239.5 s of a 4 min sleep without it (package 3.24 W vs 1.62 W). New
+  `s0ixpcidumpmask=N` selects which of its parts run around the sleep, to
+  find the one responsible: 1 config-space reads at the sleep action, 2 PMC
+  LTR at the halt, 4 SATA/AHCI reads (default 7). BOOT-ARGS warns about it.
+- docs: PR #33's hibernation fix confirmed on hardware (E16: `Last cycle
+  resumed from hibernation` Yes, substates absent, residency 0, total not
+  inflated). The E16 reaches PC10 and SLP_S0 on plain upstream.
+
+## 0.10.14 (2026-12-20)
 
 - `SATA link PM`, early-wake snapshot (#30): on the G83/HS the AHCI
   controller reads D0 at the wake action but with its PCI Command register at
