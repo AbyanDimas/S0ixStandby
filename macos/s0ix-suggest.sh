@@ -136,6 +136,17 @@ if [ -z "$HALT" ]; then
 	finish
 fi
 SLP=0; [ -n "$RES" ] && [ "$RES" -gt 0 ] 2>/dev/null && SLP=1
+# Sleep length from the TSC: under a minute, entry and exit dominate the
+# percentages, so the PC10 hints below would read too much into them.
+TSC=$(prop "Last TSC ticks"); TSCF=$(sysctl -n machdep.tsc.frequency 2>/dev/null)
+SECS=""; [ -n "$TSC" ] && [ -n "$TSCF" ] && [ "$TSCF" -gt 0 ] 2>/dev/null && SECS=$(( TSC / TSCF ))
+SHORT=0
+if [ -n "$SECS" ] && [ "$SECS" -lt 60 ]; then
+	SHORT=1
+	say "The last sleep lasted only ${SECS} s (woken by: $(prop "Last wake source")). Under a minute, entering and leaving" \
+	    "the sleep weigh too much in the PC10 / SLP_S0 percentages: sleep at least 4 minutes (pmset relative wake 240; pmset sleepnow)" \
+	    "before comparing. The package hints are skipped for this sleep."
+fi
 
 # --- CPU / package -----------------------------------------------------------
 if [ -n "$CC7" ] && [ -n "$CC6" ] && [ "$CC7" -eq 0 ] && [ "$CC6" -ge 50 ]; then
@@ -143,13 +154,16 @@ if [ -n "$CC7" ] && [ -n "$CC6" ] && [ "$CC7" -eq 0 ] && [ "$CC6" -ge 50 ]; then
 	    "Use the Ice Lake CPUID spoof (Cpuid1Data E5060700 00000000 00000000 00000000) on Tiger/Alder/Raptor Lake." \
 	    "docs/SETUP.md \"CPUID spoof and Deep Idle\"."
 fi
-if [ -n "$PC10" ] && [ "$PC10" -lt 90 ]; then
+if [ "$SHORT" -eq 0 ] && [ -n "$PC10" ] && [ "$PC10" -lt 90 ]; then
 	W1=$(printf '%s' "$DISP" | grep -oE 'PWR_WELL_CTL1 0x[0-9a-f]+' | grep -oE '0x[0-9a-f]+$')
 	W2=$(printf '%s' "$DISP" | grep -oE 'CTL2 0x[0-9a-f]+' | grep -oE '0x[0-9a-f]+$')
 	if [ -n "$W1$W2" ] && [ $(( ${W1:-0} | ${W2:-0} )) -ne 0 ]; then
 		say "PC10 only ${PC10} %: the display power wells were still on at sleep (CTL1 ${W1:-?}, CTL2 ${W2:-?})." \
 		    "That's for the display driver: WhateverXe with the display sleep wells patch (-wex-d13-sleep-wells, #299)," \
 		    "or with NootedGreen the eDP / DMC / HPD steps from #7. docs/SETUP.md \"Recommended setup\"."
+	elif arg -s0ixpcidump; then
+		say "PC10 only ${PC10} % with -s0ixpcidump set: that flag can itself keep the package shallow (E16: PC3 with it, PC10 99 % without, #14)." \
+		    "Compare a sleep without it first; if PC10 recovers, narrow it down with -s0ixpcidump s0ixpcidumpmask=1, =2, =4 (BOOT-ARGS)."
 	else
 		say "PC10 only ${PC10} %: something keeps the package shallow (display, a PCIe link without L1.2, an LTR)." \
 		    "Check \"Display power at sleep\", and boot once with -s0ixpcidump for the link and LTR sections."
@@ -186,6 +200,8 @@ S0I3_EN=0; LE=$(printf '%s' "$LPM" | grep -oE 'LPM_EN 0x[0-9a-f]+' | grep -oE '0
 S0I3=$(printf '%s' "$LPM" | grep -oE 'S0i3\.0 [0-9.]+' | grep -oE '[0-9.]+$')
 if [ $SLP -eq 1 ] && { [ $S0I3_EN -eq 0 ] || awk -v s="${S0I3:-0}" 'BEGIN{exit !(s>0)}'; }; then
 	BLK=""     # SLP_S0 reached and no deeper substate missing: nothing to chase
+elif [ "$SHORT" -eq 1 ] && [ -n "$BLK" ]; then
+	BLK=""     # too short to judge: the short-sleep hint already says so
 elif [ -n "$PC10" ] && [ "$PC10" -lt 90 ] && [ -n "$BLK" ]; then
 	say "PCH blocks still on at the halt ($(echo $BLK | tr ' ' ',')) are skipped until the package reaches PC10: fix the above first."
 	BLK=""
@@ -254,13 +270,13 @@ for b in $BLK; do
 		has_dev ' 17a0:9755' && L+=("GL9755 card reader found: keep AppleSDXC for it, don't exclude it (#9: SPC cleared with its own driver).")
 		arg -s0ixd3 || L+=("Devices without a driver: -s0ixd3.")
 		arg -s0ixl12 || L+=("Links whose endpoint sits in D3hot reach L1.2 only with -s0ixl12.")
-		L+=("Boot once with -s0ixpcidump to see each link's D-state, ASPM and L1SS.")
+		arg -s0ixpcidump || L+=("Boot once with -s0ixpcidump to see each link's D-state, ASPM and L1SS.")
 		say "${L[@]}" ;;
 	SATA)
 		SL=$(prop "SATA link PM")
 		if [ -z "$SL" ]; then
 			say "SATA $ctx: an AHCI link or disk isn't idle. If there is no SATA disk, turn SATA off in the BIOS for a test." \
-			    "With a SATA disk, boot once with -s0ixpcidump: \"SATA link PM\" then shows each port's link state at the halt."
+			    "With a SATA disk, boot once with -s0ixpcidump (unless set): \"SATA link PM\" then shows each port's link state at the halt."
 		elif printf '%s' "$SL" | grep -q 'halt DevSleep' && arg -s0ixsatad3; then
 			say "SATA $ctx although the port was in DevSleep at the halt: compare with the BIOS requirement table (FINDINGS §17)."
 		elif printf '%s' "$SL" | grep -q 'halt Partial' && printf '%s' "$SL" | grep -q 'DSP 1' && ! arg -s0ixsataslumber; then

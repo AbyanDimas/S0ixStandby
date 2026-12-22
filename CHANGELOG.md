@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.10.16 (unreleased)
+## 0.10.17 (unreleased)
+
+- s0ix-suggest: no longer suggests -s0ixpcidump when it is already set; with
+  it set and PC10 low, suggests a sleep without it first (#14).
+- s0ix-suggest: a sleep under a minute (TSC) gets a "too short to compare"
+  hint instead of the PC10 hints (and no "PCH blocks" hint).
+- docs: `-s0ixpcidump` doesn't change the result on the EliteBook 840 G8
+  (Tiger Lake): PC10 99 %, SLP_S0 99.2 %, S0i3.0 230 s of a 4 min sleep.
+
+## 0.10.16 (2026-12-22)
 
 - `-s0ixsatadevslp` (experimental, #30): the G83/HS link stays in Slumber
   through a 13 min sleep although aggressive DevSleep is armed (DITO 10 s).
