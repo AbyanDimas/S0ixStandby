@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.10.19 (unreleased)
+## 0.10.20 (unreleased)
+
+- s0ix-status: the property list now includes `PME status at wake`,
+  `SATA …` (link PM, Slumber, D3, DevSleep exit) and `TPM CRB`; they were
+  published but filtered out.
+- docs: L13 Yoga Gen 4 (RPL-U) reaches S0i3.0 (#9): `-s0ixd3
+  s0ixd3skip=a76d -s0ixishpm s0ixishdelay=240`, first sleep after the ISH is
+  ready: 3 of 3 clean, S0i3.0 231 s of 4 min, `PME status at wake` none.
+- docs: `PME status at wake` checked on the EliteBook 840 G8: "none of 17
+  bus-0 functions" after an RTC wake, as expected.
+
+## 0.10.19 (2026-12-22)
 
 - New read-only property `PME status at wake` (#9): which bus-0 PCI
   functions have PME_Status (PMCSR bit 15) set first thing at the wake
