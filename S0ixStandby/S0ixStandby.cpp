@@ -61,6 +61,8 @@
 //              -s0ixsataslumber  at the Deep Idle sleep action, SATA ports with ALPE set
 //                          get ASP (Slumber) and the idle link goes to Slumber, so
 //                          aggressive DevSleep can follow; ASP restored at wake (#30)
+//              (always, read-only) "PME status at wake": bus-0 functions with PMCSR
+//                          PME_Status set at the wake action (GPE 0x6d sources, #9)
 //              -s0ixsatadevslp  implies -s0ixsataslumber; then Slumber -> DevSleep by
 //                          software (ICC 8); left (ICC 1) first thing at wake (#30)
 //              -s0ixsatad3  AHCI controller in D3hot last at the sleep action (only with
@@ -574,6 +576,7 @@ bool S0ixStandby::start(IOService *provider)
 	setProperty("IOPlatformWakeAction", (unsigned long long)kActionPriority, 32);
 	setupLtrIgnore();
 	setupTpm();
+	setupPme();
 	if (cstateMask || (pmcDump && counterPage) || gatingPtr || pm1EnPort || gpe0StsPort || traceByte ||
 	    (pciDump && ltrPageOk())) {
 		// Boot-CPU snapshot right around the Deep Idle halt (MSR/MMIO reads only).
@@ -654,6 +657,8 @@ void S0ixStandby::free()
 	OSSafeReleaseNULL(ltrWMap);
 	OSSafeReleaseNULL(sataMap); sataReg = nullptr;
 	OSSafeReleaseNULL(sataDev);
+	for (uint32_t i = 0; i < pmeCount; i++) OSSafeReleaseNULL(pmeDev[i]);
+	pmeCount = 0;
 	OSSafeReleaseNULL(acTimer);
 	OSSafeReleaseNULL(battTimer);
 	OSSafeReleaseNULL(workLoop);
@@ -2172,9 +2177,17 @@ void S0ixStandby::traceSetup()
 	// Read-only: which candidate bytes read 0x00, to choose one that's free.
 	{
 		char z[400]; size_t n = 0; z[0] = 0;
+		// Majority of three reads per byte into a table first, then ranges:
+		// 0x72/0x73 has no lock shared with AppleRTC/SMM (see the write check
+		// below), so one read can lose a race and split a range.
+		bool isZero[0x80];
+		for (uint32_t k = 0; k < 0x80; k++) {
+			int zc = 0;
+			for (int r = 0; r < 3; r++) zc += cmosRamRead((uint8_t)(0x80 + k)) == 0;
+			isZero[k] = zc >= 2;
+		}
+		auto zero = [&](uint32_t k) { return isZero[k - 0x80]; };
 		for (uint32_t i = 0x80; i <= 0xFF; ) {
-			// Two reads must agree (see the write check below)
-			auto zero = [](uint32_t k) { return cmosRamRead((uint8_t)k) == 0 && cmosRamRead((uint8_t)k) == 0; };
 			if (!zero(i)) { i++; continue; }
 			uint32_t j = i;
 			while (j + 1 <= 0xFF && zero(j + 1)) j++;
@@ -2651,6 +2664,7 @@ void S0ixStandby::onSleep()
 	if (pciDump && (pciDumpMask & 1)) pciSleep();
 	if (lastSleepType == kSleepTypeDeepIdle) sataSlumberSleep();
 	if (pciDump && (pciDumpMask & 4)) sataSleep();
+	if (lastSleepType == kSleepTypeDeepIdle) pmeSleep(); else pmeSleepValid = false;
 	if (lastSleepType == kSleepTypeDeepIdle) sataD3Sleep();   // last: MMIO reads all-ones after this
 	lpmSleepValid = false;
 	// The LPM registers sit in the same PMC page as the SLP_S0 counter only
@@ -2695,6 +2709,7 @@ void S0ixStandby::onWake()
 {
 	trace(kTraceWakeStart);
 	ecFilterWake();
+	pmeWake();         // read-only, before any driver clears PME_Status (#9)
 	sataEarlyWake();   // read-only, before anything touches the SATA port (#30)
 	// First: give RTC wakes back before anything else runs.
 	if (rtcBlocked) {
@@ -2729,6 +2744,7 @@ void S0ixStandby::onWake()
 	lpssWake();
 	sataSlumberWake();
 	sataPublishWake();
+	pmePublish();
 	// Before any driver wakes: Apple's accelerator restarts the engines later.
 	if (gpuMMIO) {
 		dispCapture(dispAtWake, &dispAtSleep);

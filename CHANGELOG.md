@@ -1,6 +1,20 @@
 # Changelog
 
-## 0.10.18 (unreleased)
+## 0.10.19 (unreleased)
+
+- New read-only property `PME status at wake` (#9): which bus-0 PCI
+  functions have PME_Status (PMCSR bit 15) set first thing at the wake
+  action, sampled before any driver clears it, with PMCSR at sleep for
+  comparison. On Intel PCHs GPE 0x6d is the PME line shared by xHCI, xDCI,
+  HDA, ISH and others; macOS names the wake after the device whose `_PRW`
+  lists it ("XDCI"), so the name doesn't show the source. Bus 0 only.
+- `CMOS bytes reading 0x00`: each byte read three times into a table first
+  (majority), then listed as ranges, so concurrent CMOS access at boot no
+  longer splits the ranges.
+- docs: L13 Yoga Gen 4 (RPL-U): `-s0ixd3 s0ixd3skip=a76d,51fc` (#9);
+  BOOT-ARGS: `-s0ixishpm` keeps the ISH out of `-s0ixd3` by itself.
+
+## 0.10.18 (2026-12-22)
 
 - Sleep trace (s0ixtrace): the boot-time CMOS write check retries up to 3
   times. One 840 G8 boot reported "write check FAILED (read 0x00)" although

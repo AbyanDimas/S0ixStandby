@@ -442,6 +442,18 @@ private:
 	uint8_t sataWakeHow {0};   // 1 read, 2 read with decoding briefly on, 3 BAR5 reset
 	uint8_t sataPmCap {0};
 	void sataEarlyWake();
+	// PME_Status at wake (S0ixPme.cpp, #9)
+	static constexpr uint32_t kMaxPme = 40;
+	IOPCIDevice *pmeDev[kMaxPme] {};
+	uint8_t pmeCap[kMaxPme] {}, pmeSlot[kMaxPme] {};
+	uint32_t pmeId[kMaxPme] {};
+	uint16_t pmeAtSleep[kMaxPme] {}, pmeAtWake[kMaxPme] {};
+	uint32_t pmeCount {0};
+	bool pmeSleepValid {false}, pmeWakeValid {false};
+	void setupPme();
+	void pmeSleep();
+	void pmeWake();
+	void pmePublish();
 	// -s0ixsatadevslp / -s0ixsatad3 (S0ixSata.cpp, #30)
 	bool sataDevslp {false}, sataD3 {false};
 	uint32_t sataDevslpSet {0};             // ports put in DevSleep at the sleep action
