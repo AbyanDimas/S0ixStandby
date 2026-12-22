@@ -570,6 +570,9 @@ bool S0ixStandby::start(IOService *provider)
 		setProperty("DSM function filter", f);
 	}
 	setProperty("Sleep count", (unsigned long long)0, 32);
+	// From the start, so a reader that samples it at the first sleep (the app's
+	// History) has a "before" value: published only after a wake until 0.10.20.
+	setProperty("Total residency us", (unsigned long long)0, 64);
 
 	// Register for the sleep/wake platform action queues. XNU installs these
 	// after start() succeeds (IOService.cpp, IOInstallServiceSleepPlatformActions).

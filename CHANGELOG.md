@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.10.21 (unreleased)
+## 0.10.22 (unreleased)
+
+- `Total residency us` is published as 0 from the start. It appeared only
+  after the first wake, so the app had no "before" value at the first sleep
+  after a boot and recorded no SLP_S0 for it.
+
+## 0.10.21 (2026-12-22)
 
 - `-s0ixpcidump` no longer reads PCI functions behind a PCIe link at the
   sleep action (#14). On the ThinkPad E16 Gen 3 those reads were what held
