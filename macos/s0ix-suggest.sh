@@ -261,11 +261,16 @@ for b in $BLK; do
 		if [ -z "$SL" ]; then
 			say "SATA $ctx: an AHCI link or disk isn't idle. If there is no SATA disk, turn SATA off in the BIOS for a test." \
 			    "With a SATA disk, boot once with -s0ixpcidump: \"SATA link PM\" then shows each port's link state at the halt."
-		elif printf '%s' "$SL" | grep -q 'halt DevSleep'; then
+		elif printf '%s' "$SL" | grep -q 'halt DevSleep' && arg -s0ixsatad3; then
 			say "SATA $ctx although the port was in DevSleep at the halt: compare with the BIOS requirement table (FINDINGS §17)."
 		elif printf '%s' "$SL" | grep -q 'halt Partial' && printf '%s' "$SL" | grep -q 'DSP 1' && ! arg -s0ixsataslumber; then
 			say "SATA $ctx: the port stayed in Partial at the halt, and DevSleep (wired: DSP 1) is entered from Slumber only." \
 			    "Try -s0ixsataslumber (experimental): Slumber for the sleep, as Linux's min_power policy, so DevSleep can follow (#30)."
+		elif printf '%s' "$SL" | grep -q 'halt Slumber' && printf '%s' "$SL" | grep -q 'DSP 1' && ! arg -s0ixsatadevslp; then
+			say "SATA $ctx: the port stayed in Slumber at the halt; aggressive DevSleep didn't fire." \
+			    "Try -s0ixsatadevslp (experimental: DevSleep requested at sleep), then add -s0ixsatad3 (controller in D3hot) (#30). Check the SSD supports DevSleep first (smartctl -x)."
+		elif printf '%s' "$SL" | grep -q 'halt DevSleep\|halt Slumber' && ! arg -s0ixsatad3; then
+			say "SATA $ctx with the link idle at the halt: try -s0ixsatad3 (experimental), which puts the AHCI controller in D3hot for the sleep (#30)."
 		else
 			say "SATA $ctx: the port wasn't in DevSleep at the halt (see \"SATA link PM\" and \"SATA Slumber\"). Linux enables DevSleep for S0ix" \
 			    "on such platforms; without it SATA blocks SLP_S0 (#30). If there is no SATA disk, turn SATA off in the BIOS."

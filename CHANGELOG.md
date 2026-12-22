@@ -1,6 +1,22 @@
 # Changelog
 
-## 0.10.15 (unreleased)
+## 0.10.16 (unreleased)
+
+- `-s0ixsatadevslp` (experimental, #30): the G83/HS link stays in Slumber
+  through a 13 min sleep although aggressive DevSleep is armed (DITO 10 s).
+  After the Slumber step the port is asked for DevSleep by software
+  (PxCMD.ICC 8) when CAP2.SDS and PxDEVSLP.DSP are set; first thing at wake
+  it goes back to Active, waiting up to 500 ms for the link. New properties:
+  DevSleep result in `SATA Slumber`, `SATA DevSleep exit`. Implies
+  `-s0ixsataslumber`.
+- `-s0ixsatad3` (experimental, #30): AHCI controller in D3hot last at the
+  Deep Idle sleep action, D0 first thing at wake before any read; only when
+  PMCSR No_Soft_Reset is 1. macOS already turns the controller's decoding
+  off for the sleep but leaves it in D0 (SATA_D3 0). `SATA D3` property.
+- s0ix-suggest: Slumber at the halt suggests -s0ixsatadevslp, then
+  -s0ixsatad3.
+
+## 0.10.15 (2026-12-22)
 
 - `-s0ixpcidump` can change the result (#14): on the ThinkPad E16 Gen 3 the
   package stayed at PC3 99 % with it and reached PC10 99 % with SLP_S0 at

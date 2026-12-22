@@ -442,6 +442,18 @@ private:
 	uint8_t sataWakeHow {0};   // 1 read, 2 read with decoding briefly on, 3 BAR5 reset
 	uint8_t sataPmCap {0};
 	void sataEarlyWake();
+	// -s0ixsatadevslp / -s0ixsatad3 (S0ixSata.cpp, #30)
+	bool sataDevslp {false}, sataD3 {false};
+	uint32_t sataDevslpSet {0};             // ports put in DevSleep at the sleep action
+	uint32_t sataDevslpExit {0}, sataDevslpExitFail {0};
+	uint32_t sataExitUs[8] {}, sataExitSsts[8] {};
+	bool sataD3Set {false};
+	uint16_t sataPmcsrSaved {0xFFFF}, sataPmcsrD3 {0xFFFF}, sataPmcsrD0 {0xFFFF};
+	const char *sataD3Note {nullptr};
+	void sataD3Sleep();
+	void sataD3Wake();
+	void sataDevslpWake();
+	void sataPublishWake();
 	void publishLtr();
 	void setupLtrIgnore();
 	// -s0ixtpmidle (S0ixTpm.cpp, #22)

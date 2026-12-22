@@ -61,6 +61,10 @@
 //              -s0ixsataslumber  at the Deep Idle sleep action, SATA ports with ALPE set
 //                          get ASP (Slumber) and the idle link goes to Slumber, so
 //                          aggressive DevSleep can follow; ASP restored at wake (#30)
+//              -s0ixsatadevslp  implies -s0ixsataslumber; then Slumber -> DevSleep by
+//                          software (ICC 8); left (ICC 1) first thing at wake (#30)
+//              -s0ixsatad3  AHCI controller in D3hot last at the sleep action (only with
+//                          PMCSR No_Soft_Reset 1), D0 first thing at wake (#30)
 //              s0ixd3skip=LIST  functions -s0ixd3 leaves in D0: device IDs (a76d) or
 //                          bus-0 slots (0d.3), hex, comma separated (#9)
 //              s0ixpcidumpmask=N  parts of -s0ixpcidump around the sleep: 1 config reads at
@@ -418,6 +422,9 @@ bool S0ixStandby::start(IOService *provider)
 		if (PE_parse_boot_argn("s0ixpcidumpmask", &m, sizeof(m))) pciDumpMask = m & 7;
 	}
 	sataSlumber = bootArg("-s0ixsataslumber");
+	sataDevslp = bootArg("-s0ixsatadevslp");
+	sataD3 = bootArg("-s0ixsatad3");
+	if (sataDevslp) sataSlumber = true;   // DevSleep is entered from Slumber (CAP2.DESO)
 	l12Enabled = bootArg("-s0ixl12");
 	l12ClkPM = l12Enabled && bootArg("-s0ixclkpm");
 	{ uint32_t m = 0; if (PE_parse_boot_argn("s0ixltrignore", &m, sizeof(m))) ltrIgnoreMask = m; }
@@ -2591,7 +2598,7 @@ void S0ixStandby::battTimerFired(OSObject *owner, IOTimerEventSource *sender)
 		if (self->lanPM) self->setupLanPM();
 		if (self->lpssPM) self->setupLpssPM();
 		if (self->pciDump || self->l12Enabled) self->setupPciDump();
-		if (self->sataSlumber && !self->pciDump && !self->l12Enabled) self->setupSata();
+		if ((self->sataSlumber || self->sataD3) && !self->pciDump && !self->l12Enabled) self->setupSata();
 		self->publishLog();
 		sender->setTimeoutMS(60000);
 	}
@@ -2630,6 +2637,7 @@ void S0ixStandby::onSleep()
 	if (pciDump && (pciDumpMask & 1)) pciSleep();
 	if (lastSleepType == kSleepTypeDeepIdle) sataSlumberSleep();
 	if (pciDump && (pciDumpMask & 4)) sataSleep();
+	if (lastSleepType == kSleepTypeDeepIdle) sataD3Sleep();   // last: MMIO reads all-ones after this
 	lpmSleepValid = false;
 	// The LPM registers sit in the same PMC page as the SLP_S0 counter only
 	// when that counter is PWRM+0x193C (TGL/ADL-P/RPL-P); checked here.
@@ -2706,6 +2714,7 @@ void S0ixStandby::onWake()
 	lanWake();
 	lpssWake();
 	sataSlumberWake();
+	sataPublishWake();
 	// Before any driver wakes: Apple's accelerator restarts the engines later.
 	if (gpuMMIO) {
 		dispCapture(dispAtWake, &dispAtSleep);
