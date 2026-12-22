@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.10.20 (unreleased)
+## 0.10.21 (unreleased)
+
+- `-s0ixpcidump` no longer reads PCI functions behind a PCIe link at the
+  sleep action (#14). On the ThinkPad E16 Gen 3 those reads were what held
+  the package at PC3 (`s0ixpcidumpmask=1`: PC3 99 %, SLP_S0 0.013 s, 3.07 W;
+  `=2`: PC10 80 %, SLP_S0 193 s, 1.39 W; without the flag PC10 99 %, 1.62 W).
+  Bus-0 functions are still read; the others appear in `PCIe link PM at
+  sleep` as "not read at sleep". `s0ixpcidumpmask` bit 8 (e.g. 15) reads
+  them as before.
+
+## 0.10.20 (2026-12-22)
 
 - s0ix-status: the property list now includes `PME status at wake`,
   `SATA …` (link PM, Slumber, D3, DevSleep exit) and `TPM CRB`; they were

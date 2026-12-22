@@ -70,7 +70,8 @@
 //              s0ixd3skip=LIST  functions -s0ixd3 leaves in D0: device IDs (a76d) or
 //                          bus-0 slots (0d.3), hex, comma separated (#9)
 //              s0ixpcidumpmask=N  parts of -s0ixpcidump around the sleep: 1 config reads at
-//                          the sleep action, 2 PMC LTR at the halt, 4 SATA reads (7, #14)
+//                          the sleep action (bus 0), 2 PMC LTR at the halt, 4 SATA reads,
+//                          8 with 1: also functions behind a PCIe link (default 7, #14)
 //              -s0ixtpmidle  once at start: firmware TPM (Intel PTT) CRB go idle and
 //                          locality relinquished, as Linux tpm_crb (S0ixTpm.cpp, #22)
 //              (default)   AMT Serial-over-LAN (00:16.3) to D3hot for the Deep
@@ -421,7 +422,7 @@ bool S0ixStandby::start(IOService *provider)
 	pciDump = bootArg("-s0ixpcidump");
 	{
 		uint32_t m = 7;
-		if (PE_parse_boot_argn("s0ixpcidumpmask", &m, sizeof(m))) pciDumpMask = m & 7;
+		if (PE_parse_boot_argn("s0ixpcidumpmask", &m, sizeof(m))) pciDumpMask = m & 0xF;
 	}
 	sataSlumber = bootArg("-s0ixsataslumber");
 	sataDevslp = bootArg("-s0ixsatadevslp");

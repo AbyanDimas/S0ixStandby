@@ -380,13 +380,14 @@ private:
 		UInt8 pcieCap, pmCap;
 		uint16_t l1ssCap, ltrCap;
 		uint32_t lnkCap, devCap2, l1ssCapReg, l1ssCtl1, l1ssCtl2, ltrMax, l1ssCtl1Sleep, l1ssCtl2Sleep;
-		bool valid, sleepValid, client;
+		bool valid, sleepValid, sleepSkipped, client;
 	};
 	PciRec pci[kMaxPci] {};
 	uint32_t pciCount {0};
 	bool pciDump {false}, pciScanned {false};
 	// s0ixpcidumpmask: which parts of -s0ixpcidump run around the sleep (#14):
-	// 1 config reads at the sleep action, 2 PMC LTR at the halt, 4 SATA/AHCI reads
+	// 1 config reads at the sleep action (bus 0 only), 2 PMC LTR at the halt,
+	// 4 SATA/AHCI reads, 8 with 1: also functions behind a PCIe link (#14)
 	uint32_t pciDumpMask {7};
 	// -s0ixl12: PCI-PM L1.2 on root-port links for the halt (S0ixPci.cpp)
 	static constexpr uint32_t kMaxL12 = 6;
